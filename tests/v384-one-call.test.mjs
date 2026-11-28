@@ -54,10 +54,10 @@ globalThis.fetch = async (url, init = {}) => {
 
 const STEM = "A client receives heparin by continuous infusion. The aPTT is 96 seconds (normal control 30 seconds). Which action should the nurse take first?\nA. Continue the infusion unchanged\nB. Stop the infusion and notify the provider\nC. Increase the rate by 2 units/kg/hr\nD. Obtain a repeat INR tomorrow";
 const reply = (over = {}) => ({
-  answer_letter: "B", short_rationale: "An aPTT of 96 s is supratherapeutic: hold the heparin and call the provider.",
-  ask: "- Priority question (safety)", decode: "- **aPTT 96 seconds** — far above target", basics: "**aPTT** — clotting time monitored for heparin.", steps: "1. Compare with target.\n2. Hold the drug.",
-  options: "- **A) Continue** ❌ — unsafe\n- **B) Stop and notify** ✅ — correct\n- **C) Increase** ❌ — worsens bleeding risk\n- **D) Repeat INR** ❌ — wrong test",
-  vary: "- If the aPTT were 55 seconds, continue.", memo: "> Hold heparin when the aPTT is high.\nاوقف الهيبارين لما الـ aPTT يعلى.", tricks: "- **Wrong lab:** INR is for warfarin.\n💡 aPTT = heparin.",
+  answer_letter: "B", short_rationale: "An aPTT of 96 s is supratherapeutic: hold the heparin and call the provider.", why_ar: "الـ aPTT عالي جدًا، فنوقف الهيبارين ونبلغ الطبيب.",
+  ask: "- Priority question — سؤال أولويات (safety)", decode: "- **aPTT 96 seconds** — far above target", basics: "**aPTT** — اختبار بيقيس زمن التجلط ونتابع بيه الهيبارين.", steps: "1. قارن النتيجة بالمستهدف.\n2. أوقف الدواء.",
+  options: "- **A) Continue** — مش آمن\n- **B) Stop and notify** — صح\n- **C) Increase** — بيزود خطر النزيف\n- **D) Repeat INR** — تحليل غلط",
+  vary: "- لو الـ aPTT كان 55 seconds نكمل.", memo: "> Hold heparin when the aPTT is high.\nاوقف الهيبارين لما الـ aPTT يعلى.", tricks: "- **Wrong lab:** الـ INR بيتابع الوارفارين مش الهيبارين.",
   type: "MCQ", keyword: "FIRST", concepts: "heparin; aPTT", data: "aPTT=96 seconds", calc: "", conf: "high", ...over,
 });
 
@@ -249,8 +249,8 @@ test("glossary: only the terms in the question are injected, rare ones first, a 
 
 test("post-check: a consistent reply passes; a contradiction asks for ONE escalation; a bad rendering is repaired in code", () => {
   const good = CK.postCheck(reply(), { stem: STEM }); assert.deepEqual(good.issues, []); assert.equal(good.escalate, false);
-  const m = CK.postCheck(reply({ options: reply().options.replace("**B) Stop and notify** ✅", "**B) Stop and notify** ❌").replace("**A) Continue** ❌", "**A) Continue** ✅") }), { stem: STEM });
-  assert.ok(m.issues.some((i) => i.code === "marks-mismatch") && m.escalate);
+  /* v3.84.1: the ✅ / ❌ marks are put by code from answer_letter, so a mark the model writes can never contradict it (the old check raised false alarms) */
+  const m = CK.postCheck(reply({ options: "- **A) Continue** ✅ — x\n- **B) Stop and notify** ❌ — y" }), { stem: STEM }); assert.ok(!m.issues.some((i) => i.code === "marks-mismatch") && !m.escalate);
   const l = CK.postCheck(reply({ steps: "The correct answer is C." }), { stem: STEM }); assert.ok(l.issues.some((i) => i.code === "letter-conflict") && l.escalate);
   const a = CK.postCheck(reply({ answer_letter: "the infusion should stop" }), { stem: STEM }); assert.ok(a.issues.some((i) => i.code === "no-letter") && a.escalate);
   const d = CK.postCheck(reply({ data: "aPTT=69 seconds" }), { stem: STEM }); assert.ok(d.issues.some((i) => i.code === "data-not-in-source") && d.escalate, "a number the source never gave");
@@ -261,7 +261,7 @@ test("post-check: a consistent reply passes; a contradiction asks for ONE escala
   const dict = [{ abbr: "aPTT", en: "x", ar: "زمن الثرومبوبلاستين الجزئي المنشَّط", bad: ["ضغط الدم المنشط"] }];
   const f = CK.postCheck(reply({ basics: "**aPTT** — ضغط الدم المنشط." }), { stem: STEM, dict });
   assert.equal(f.fixes, 1); assert.ok(f.out.basics.includes("المنشَّط")); assert.deepEqual(f.issues.filter((i) => i.code === "bad-rendering"), []); assert.equal(f.escalate, false);
-  assert.equal(CK.postCheck(reply({ answer_letter: "B, D", options: "- **B) x** ✅ — y\n- **D) z** ✅ — y\n- **A) q** ❌ — n" }), { stem: STEM }).escalate, false, "select-all: the ✅ set must equal the chosen set");
+  assert.equal(CK.postCheck(reply({ answer_letter: "B, D", options: "- **B) x** — y\n- **D) z** — y\n- **A) q** — n" }), { stem: STEM }).escalate, false, "select-all is accepted");
 });
 
 test("numbers written with a thousands separator are the same number (25,000 = 25000 = ٢٥٬٠٠٠)", () => {
@@ -345,7 +345,7 @@ test("createAnalysis: a contradiction costs exactly ONE escalation request; the 
   C.FLAGS.oneCall = true;
   try {
     const key = fresh();
-    const wrong = reply({ options: reply().options.replace("**B) Stop and notify** ✅", "**B) Stop and notify** ❌").replace("**A) Continue** ❌", "**A) Continue** ✅") });
+    const wrong = reply({ steps: "1. قارن بالمستهدف.\n2. The correct answer is C." });
     behaviour["gemini-3.5-flash-lite"] = (body) => (body.generationConfig.responseSchema ? { reply: wrong } : { reply: "{}" });
     behaviour["gemini-3.6-flash"] = () => ({ reply: reply({ short_rationale: "ESCALATED: hold the heparin." }) });
     const out = await analyse({ key });

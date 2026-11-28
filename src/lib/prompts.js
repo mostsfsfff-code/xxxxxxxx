@@ -764,36 +764,37 @@ export { wordsFor as _wordsFor };
    and the student's style rules come last. */
 export const headingsFor = (chipIds) => headings(chipIds || []);
 
-/* the depth of each part by tier: an easy item gets a short lesson, a hard one the full lesson. The mode's own cap stays the ceiling (analysis.js). */
+/* the depth of each part by tier: an easy item gets a short lesson, a hard one the full lesson. The mode's own cap stays the ceiling (analysis.js).
+   v3.84.1: every explanatory line is ARABIC (English stays only for terms, drug names, abbreviations, numbers and the question's own words). */
 const ONE_CALL_DEPTH = {
   easy: {
     label: "EASY (one fact or one rule)",
-    ask: "one bullet: the question type in English and the exam topic.",
+    ask: "one bullet: the question type in English, then its Arabic gloss, and the exam topic.",
     decode: "only the sentences that matter (at most 3 bullets) and one bullet for the decisive keyword.",
-    basics: "ONE concept only: **Term** — a simple English definition, then ONE cause → effect line. No analogy unless the idea cannot be understood without one.",
-    steps: "at most 2 numbered steps.",
+    basics: "ONE concept only: **Term** — a simple Arabic definition, then ONE cause → effect line in Arabic. No analogy unless the idea cannot be understood without one.",
+    steps: "at most 2 numbered steps, in Arabic.",
     options: "one bullet per option, ONE short line each.",
     vary: "leave it empty.",
     tricks: "1 or 2 bullets; no memory-tip line.",
   },
   medium: {
     label: "MEDIUM (apply a concept or a priority)",
-    ask: "two bullets: the question type with what the examiner wants, and the exam topic.",
+    ask: "two bullets: the question type in English with its Arabic gloss and what the examiner wants, and the exam topic.",
     decode: "the sentences that hold a number, a rule, a negation or the question itself (at most 6 bullets) and the decisive keyword.",
-    basics: "1 or 2 concepts: **Term** — a simple English definition, 2 cause → effect lines, and an everyday analogy only when it helps.",
-    steps: "3 or 4 numbered steps.",
+    basics: "1 or 2 concepts: **Term** — a simple Arabic definition, 2 cause → effect lines in Arabic, and (only when it helps) one line that starts with «تشبيه:» holding an everyday Arabic analogy.",
+    steps: "3 or 4 numbered steps, in Arabic.",
     options: "one bullet per option, one or two lines each.",
-    vary: "1 or 2 bullets, only when the item has real options; otherwise empty.",
+    vary: "1 or 2 bullets in Arabic, only when the item has real options; otherwise empty.",
     tricks: "2 or 3 bullets.",
   },
   hard: {
     label: "HARD (calculation, select-all, lab interpretation or several traps)",
-    ask: "two bullets: the question type in English with what the examiner wants, and the exam topic category (English with a short Arabic gloss).",
+    ask: "two bullets: the question type in English with its Arabic gloss and what the examiner wants, and the exam topic category.",
     decode: "one bullet per stem sentence that holds a number, rule, negation or the question itself, then one bullet for the decisive keyword and what it changes.",
-    basics: "for each concept the question needs (1 to 4): **Term** — a simple English definition, 1 to 3 lines that explain it from zero with an everyday analogy, and 2 to 3 cause → effect lines.",
-    steps: "2 to 5 numbered steps that show HOW to think for this item type (for a calculation: every step with its numbers).",
+    basics: "for each concept the question needs (1 to 4): **Term** — a simple Arabic definition that explains it from zero, 2 to 3 cause → effect lines in Arabic, and one line that starts with «تشبيه:» holding an everyday Arabic analogy.",
+    steps: "2 to 5 numbered steps in Arabic that show HOW to think for this item type (for a calculation: every step with its numbers).",
     options: "one bullet per option, up to three lines each: what it means, why it is right or wrong, and for a wrong one when it would be right.",
-    vary: "2 or 3 bullets, only when the item has real options; otherwise empty.",
+    vary: "2 or 3 bullets in Arabic, only when the item has real options; otherwise empty.",
     tricks: "2 to 4 bullets.",
   },
 };
@@ -816,22 +817,24 @@ ${LAYOUT.replace(/- Heading: a line that starts with "## "\.\n/, "- Never write 
 DEPTH FOR THIS ITEM: ${D.label}. About ${words} words in total over the teaching parts, never more, never padded. It is a lesson in short bullets, NOT an essay: no introduction, no conclusion, no paragraph longer than two lines, one idea per bullet, never repeat the answer in several parts.
 
 ENGLISH AND ARABIC (strict, the student reads both on one screen):
-- English parts: the question's own words, option texts, medical terms, drug names, abbreviations, units, numbers (always Latin digits, original units). Arabic parts: the meaning, the reasoning, the explanation.
-- One language per clause. An Arabic sentence may contain single English terms (a drug, a test, an abbreviation, a unit) but never an English clause. Never switch language more than once in a line: write "English clause — Arabic meaning" and stop.
-- Translate the MEANING in short natural Arabic, never word by word. Translate a term once, where it first appears. Use the glossary renderings exactly when a glossary is given. For a term with no well-known Arabic name, or when you are not sure of the standard Arabic term, keep the English term and explain it in one simple Arabic sentence. Never invent an Arabic term and never write English words in Arabic letters.
-- Do not translate drug names, lab abbreviations or units.
+- THE EXPLANATION IS IN ARABIC. Every line that explains, defines, reasons, compares, warns or gives an analogy is written in clear Arabic. English appears ONLY as: the question's own words, option texts, medical terms, drug names, abbreviations and tests (G6PD, Methemoglobinemia, Co-oximetry …), units, and numbers (Latin digits, original units). Keep those terms in English exactly as written, never spelled in Arabic letters and never translated.
+- A line that holds an English sentence from the question carries its Arabic translation on the SAME line after " — ": **English chunk** — الترجمة. No English line is left without its Arabic meaning.
+- One language per clause. An Arabic sentence may contain single English terms but never an English clause. Never switch language more than once in a line.
+- Translate the MEANING in short natural Arabic, never word by word; a term once, where it first appears. Use the glossary renderings exactly when a glossary is given. For a term with no well-known Arabic name, or when you are not sure of the standard Arabic term, keep the English term and explain it in one simple Arabic sentence. Never invent an Arabic term.
+- Numbered steps are written "1. text", "2. text": the number, a dot, a space, then the text.
 
 CONTENT AND LENGTH RULES, part by part:
 - answer_letter: the letter of the correct option; for select-all give every correct letter separated by commas; when the item has no lettered options write a short direct answer (at most 12 words). Letters only, no words around them.
 - short_rationale: at most two sentences (about 40 words), in English: the decisive reason the answer wins.
+- why_ar: the same reason in clear Arabic, at most two sentences, with English terms kept as they are.
 - ask: ${D.ask}
-- decode: ${D.decode} Format: **English chunk** — meaning.
+- decode: ${D.decode} Format: **English chunk** — الترجمة العربية. Every bullet has both parts.
 - basics: ${D.basics}
 - steps: ${D.steps}
-- options: ${D.options} Format: **A) option text in English** ✅ or ❌ — the reason in Arabic. EVERY option; judge each option of a select-all separately. Omit when the item has no options.
+- options: ${D.options} Format: **A) option text in English** — the reason in Arabic. Write NO check or cross symbol anywhere in this part: the app marks the options itself. EVERY option; judge each option of a select-all separately. Omit when the item has no options.
 - vary: ${D.vary}
 - memo: ONLY when the item rests on a list, a sequence, a set of criteria or a rule that is hard to remember: ONE short mnemonic or acronym in English (each letter = one item) with a one-line Arabic meaning. When nothing needs memorizing leave memo EMPTY. Never restate the answer here, and never write a mnemonic just to fill the part.
-- tricks: ${D.tricks} Each bullet "**Trap name:** short explanation" (trap names in English). Add a final "💡" memory tip only when the memo part is empty AND the tip is genuinely useful.
+- tricks: ${D.tricks} Each bullet "**Trap name (English):** the Arabic explanation". Add a final line starting with the light-bulb symbol with a memory tip only when the memo part is empty AND the tip is genuinely useful (in Arabic).
 - type: one of MCQ, SATA, open case, safety, pharmacology, calculation, source-only.
 - keyword: the decisive directive (max 10 words) or NOT APPLICABLE.
 - concepts: 2 to 4 core concepts separated by ";".

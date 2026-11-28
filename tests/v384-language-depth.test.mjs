@@ -38,7 +38,7 @@ test("the prompt: the depth, the bilingual contract and the 'mnemonic only when 
   for (const t of ["easy", "medium", "hard"]) {
     const s = p(t);
     assert.match(s, /NOT an essay/); assert.match(s, /One language per clause/); assert.match(s, /never an English clause/); assert.match(s, /never word by word/);
-    assert.match(s, /not sure of the standard Arabic term, keep the English term/); assert.match(s, /Never invent an Arabic term/); assert.match(s, /Do not translate drug names/);
+    assert.match(s, /not sure of the standard Arabic term, keep the English term/); assert.match(s, /Never invent an Arabic term/); assert.match(s, /never spelled in Arabic letters and never translated/); assert.match(s, /THE EXPLANATION IS IN ARABIC/); assert.ok(!/✅|❌/.test(s), "the prompt names no check or cross mark");
     assert.match(s, /memo: ONLY when the item rests on a list/); assert.match(s, /leave memo EMPTY/); assert.match(s, /never write a mnemonic just to fill the part/);
     assert.ok(!/propertyOrdering|responseSchema|\{\s*"/.test(s), "the structure lives in the schema only");
   }
@@ -109,9 +109,9 @@ globalThis.fetch = async (url, init = {}) => {
   return new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 1, thoughtsTokenCount: 1, candidatesTokenCount: 1 } })}\r\n\r\n`)); c.close(); } }), { status: 200 });
 };
 const reply = (over = {}) => ({
-  answer_letter: "B", short_rationale: "Stop the infusion: the aPTT is far above target.", ask: "- Priority (safety)", decode: "- **aPTT 96 seconds** — أعلى بكثير من المستهدف", basics: "**aPTT** — clotting time.\n- مقياس لزمن التجلط.",
-  steps: "1. Compare with target.\n2. Hold the drug.", options: "- **A) Continue** ❌ — غير آمن\n- **B) Stop and notify** ✅ — صح\n- **C) Increase** ❌ — بيزود النزيف\n- **D) Repeat INR** ❌ — تحليل غلط",
-  vary: "", memo: "> Hold the infusion when the aPTT is high.\nاوقف التسريب.", tricks: "- **Wrong lab:** INR is for warfarin.", type: "MCQ", keyword: "FIRST", concepts: "heparin; aPTT", data: "aPTT=96 seconds", calc: "", conf: "high", ...over,
+  answer_letter: "B", short_rationale: "Stop the infusion: the aPTT is far above target.", why_ar: "الـ aPTT عالي جدًا فنوقف التسريب.", ask: "- Priority — أولويات (safety)", decode: "- **aPTT 96 seconds** — أعلى بكثير من المستهدف", basics: "**aPTT** — اختبار لزمن التجلط.\n- مقياس لزمن التجلط.",
+  steps: "1. قارن بالمستهدف.\n2. أوقف الدواء.", options: "- **A) Continue** — غير آمن\n- **B) Stop and notify** — صح\n- **C) Increase** — بيزود النزيف\n- **D) Repeat INR** — تحليل غلط",
+  vary: "", memo: "> Hold the infusion when the aPTT is high.\nاوقف التسريب.", tricks: "- **Wrong lab:** الـ INR للوارفارين.", type: "MCQ", keyword: "FIRST", concepts: "heparin; aPTT", data: "aPTT=96 seconds", calc: "", conf: "high", ...over,
 });
 const isReason = (l) => l.body.generationConfig?.responseSchema?.propertyOrdering?.[0] === "answer_letter";
 function analyse({ key, stem, modeId = "balanced" }) {

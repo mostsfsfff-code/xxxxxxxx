@@ -12,6 +12,7 @@
 
 import { fixText, looksGlitched } from "./text.js";
 import { leakIndex, stripLeaks, repairArabic, selfCorrections } from "./guard.js";
+import { numberLines } from "./one-call-check.js";
 
 const AR = "\\u0621-\\u063A\\u0641-\\u064A";
 const hasAr = (s) => new RegExp(`[${AR}]`).test(s);
@@ -89,6 +90,20 @@ export function untangleText(text) {
 }
 export const untangle = (text) => untangleText(text).text;
 
+/* ───────── an English line with no Arabic meaning at all ───────── */
+/* the explanation is Arabic: a line of 4+ English words and no Arabic letter in a part that must explain (or translate) is a miss of the language contract */
+export function englishOnlyLines(text) {
+  let n = 0;
+  for (const raw of String(text || "").split("\n")) {
+    if (/^\s*>/.test(raw)) continue;                                                       // the mnemonic lines are English on purpose
+    const t = raw.replace(/^[\s\-*•\d.)]*/, "").replace(/\*+|[✅❌]/gu, "").trim();
+    if (!t || hasAr(t)) continue;
+    if ((t.match(/[A-Za-z][A-Za-z'’\-]{2,}/g) || []).length >= 4) n += 1;      // words of 3+ letters: «A) 20 mL/hr» is a label, not an English sentence
+  }
+  return n;
+}
+export const MUST_EXPLAIN = Object.freeze(["ask", "decode", "basics", "steps", "options", "vary", "tricks"]);
+
 /* ───────── one text part ───────── */
 export function polishField(text, { idx = null } = {}) {
   if (!text || typeof text !== "string") return { text: text || "", fixes: 0, leaks: 0, tangled: 0, selfFix: 0, glitched: 0 };
@@ -99,15 +114,16 @@ export function polishField(text, { idx = null } = {}) {
   const selfFix = selfCorrections(t);
   t = tidySpacing(t);
   const u = untangleText(t); t = u.text; const tangled = u.tangled;
+  t = numberLines(t);                                                // «2Check» → «2. Check»
   return { text: t.trim(), fixes: sp.fixes, leaks: leaked.leaks, tangled, selfFix, glitched };
 }
 
 /* the parts the student reads. answer_letter / type / keyword / data / calc / conf are machine fields and stay exactly as written. */
-export const PROSE_FIELDS = Object.freeze(["short_rationale", "ask", "decode", "basics", "steps", "options", "vary", "memo", "tricks", "concepts"]);
+export const PROSE_FIELDS = Object.freeze(["short_rationale", "why_ar", "ask", "decode", "basics", "steps", "options", "vary", "memo", "tricks", "concepts"]);
 
 export function polishReply(out, { system = "", userText = "" } = {}) {
   const idx = leakIndex(system, userText);
-  const fixed = { ...out }; const stats = { fixes: 0, leaks: 0, tangled: 0, selfFix: 0, glitched: 0 };
+  const fixed = { ...out }; const stats = { fixes: 0, leaks: 0, tangled: 0, selfFix: 0, glitched: 0, englishOnly: 0 };
   for (const k of PROSE_FIELDS) {
     if (typeof out[k] !== "string") continue;
     const r = polishField(out[k], { idx });
@@ -115,6 +131,8 @@ export function polishReply(out, { system = "", userText = "" } = {}) {
     stats.fixes += r.fixes || 0; stats.leaks += r.leaks || 0; stats.tangled += r.tangled || 0; stats.selfFix += r.selfFix || 0; stats.glitched += r.glitched || 0;
   }
   /* the same "how bad was it" number the guard uses to decide on a rewrite: each repair 1, each self-correction 2 */
-  stats.badness = stats.fixes + stats.leaks + 2 * stats.selfFix + stats.glitched;
+  /* the language contract: Arabic explanation, an Arabic meaning next to every English line */
+  stats.englishOnly = MUST_EXPLAIN.reduce((n, k) => n + englishOnlyLines(fixed[k]), 0);
+  stats.badness = stats.fixes + stats.leaks + 2 * stats.selfFix + stats.glitched + stats.englishOnly;
   return { out: fixed, stats };
 }

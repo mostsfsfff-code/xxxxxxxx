@@ -13,6 +13,33 @@ export const ensureKb = (profile) => loadKb(profile).then((f) => {
   return f;
 });
 
+/* ── v3.84.1 · a correction must never delete or rewrite an ANSWER OPTION ──
+   Seen on a real question (local-anesthetic toxicity): option D («flumazenil to reverse local anesthetic toxicity», a distractor that is wrong ON PURPOSE)
+   matched a KB "forbidden pattern", and the whole line was replaced by the fact's correction sentence: option D vanished. A distractor states a wrong claim by
+   design, so (1) an option line and any line marked as wrong is never replaced; (2) a CORRECT option that contradicts the reference keeps its text and is
+   flagged as a conflict instead; (3) a last safety net: every option letter present before the pass must still be present after it, else no patch is applied. */
+/* «A)» «A:» «**A)**» or «A. Text»; «C. difficile» / «E. coli» / «H. pylori» are organisms, not options (after a dot the next word must not start in lower case) */
+export const OPTION_LINE = /^[\s>*•\-]*\**\s*([A-H])\s*(?:[):]|\.(?=\s*[A-Z0-9*\u0621-\u064A]))/;
+const WRONG_MARK = /❌|✗|✘|✖/u;
+export const optionLetters = (t) => new Set(String(t || "").split("\n").map((l) => OPTION_LINE.exec(l)).filter(Boolean).map((m) => m[1]));
+function protectOptions(res, patches, gaps) {
+  const kept = [], dropped = new Set();
+  for (const it of res.items) {
+    if (!it.text) continue;                                           // not corrected
+    const own = String(it.sentence || "");
+    if (!OPTION_LINE.test(own) && !WRONG_MARK.test(own)) continue;     // an ordinary sentence: the correction stands
+    const wrong = WRONG_MARK.test(own);
+    const correction = it.text, fact = it.fact;
+    it.text = null; delete it.before; it.memorize = false;
+    if (wrong) { it.label = "plain"; it.note = ""; it.fact = null; }                       // a distractor may state a wrong claim by design
+    else { it.label = "conflict"; it.note = "the reference says otherwise: " + String(correction).slice(0, 160); it.fact = fact;
+      gaps.push({ sentence: own, kind: it.kind, why: "option-contradicts-reference" }); }  // the correct option contradicts the KB: flag it, never rewrite it
+    dropped.add(it.id);
+  }
+  for (const p of patches) if (!dropped.has(p.id)) kept.push(p);
+  return { patches: kept, dropped: dropped.size };
+}
+
 /* `sourceModel` (lib/provenance.js) is the ONE way a source reaches this pass, whatever it was: typed text, Word, audio, a PDF's text layer, an OCR transcript.
    `source` (a plain string) is still accepted and wrapped the same way. */
 export function verifyText({ text, source = "", sourceModel = null, profile, part = "A", titles, patient, now = Date.now(), brief = "" } = {}) {
@@ -21,12 +48,21 @@ export function verifyText({ text, source = "", sourceModel = null, profile, par
   const idxText = part === "B" ? clean + "\n" + (brief || "") : clean;
   text = repairDecode(text, clean);                      // v3.82: stem sentences the model dropped from "decode the English" are put back verbatim (a question's whole answer runs as Part B, so no part check)
   const res = analyze(text, { index: idxText.trim() ? indexSource(idxText) : null, part, titles, known: (s) => knownToKb(s, profile), locate: model.segments.length ? (s) => locate(model, s) : null });
-  const { patches, gaps } = checkItems(res.items, { profile, now, patient, ground: part === "A" ? (c) => groundSentence(model, c) : null });
+  const checked = checkItems(res.items, { profile, now, patient, ground: part === "A" ? (c) => groundSentence(model, c) : null });
+  const gaps = checked.gaps;
+  let { patches } = protectOptions(res, checked.patches, gaps);
   /* the SOURCE itself against the KB, for every source type and both parts: "source says X, reference says Y" (the source is never silently rewritten) */
   const ref = referenceCards(clean, { profile, now });
   if (part === "B") ref.cards = [];
-  const text2 = render(res);
-  return { ...res, text: text2, patches, gaps, cards: ref.cards, conflicts: ref.conflicts, provenance: { ...model.summary, located: res.items.filter((i) => i.prov).length }, stats: stats(res, patches, gaps, ref) };
+  let text2 = render(res), preserved = true;
+  /* the safety net: no option letter may disappear in this pass */
+  const before = optionLetters(text), after = optionLetters(text2);
+  if ([...before].some((l) => !after.has(l))) {
+    for (const it of res.items) if (it.text) { it.text = null; delete it.before; it.label = "plain"; it.note = ""; it.fact = null; }
+    patches = []; text2 = render(res); preserved = false;
+    gaps.push({ sentence: [...before].join(","), kind: "options", why: "a correction would have removed an answer option: no patch was applied" });
+  }
+  return { ...res, text: text2, optionsPreserved: preserved, patches, gaps, cards: ref.cards, conflicts: ref.conflicts, provenance: { ...model.summary, located: res.items.filter((i) => i.prov).length }, stats: stats(res, patches, gaps, ref) };
 }
 
 /* the numbers shown in the footer and printed by the acceptance test */

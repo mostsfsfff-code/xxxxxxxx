@@ -931,13 +931,14 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
     const prompt = buildOneCallPrompt({ profile: prof(), history, extra, chips, words, tier, calculationHandoff: sourceCalculationHandoff(), glossary: glossaryBlock(matchTerms(srcText)) });
     const parts = [...src, { text: note + prompt.user }];
     const system = prompt.system + ARABIC_RULE;
-    const draft = { letter: "", rationale: "" };
+    const draft = { letter: "", rationale: "", ar: "" };
     let over = false, chars = 0;
     const fail = (err) => { if (over || sig.aborted) return; over = true; ctrl.abort(); if (draft.letter) emitTrust({ phase: "draft", draft: null }); onError("reason", err, null); };   // a failed analysis must not leave a «preliminary» card behind
     const onField = (k, v) => {
       if (over || sig.aborted || !FLAGS.answerFirst) return;
       if (k === "answer_letter") draft.letter = String(v || "").trim();
       else if (k === "short_rationale") draft.rationale = String(v || "").trim();
+      else if (k === "why_ar") draft.ar = String(v || "").trim();
       else return;
       if (draft.letter) emitTrust({ phase: "draft", draft: { ...draft }, clinicalPending: true });
     };
@@ -950,9 +951,11 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
       const check = (r) => postCheck(r.out, { stem: srcText, language: { ...r.lang, rewrite: r.lang.badness >= REWRITE_AT } });
       /* a contradiction always earns the one escalation; a language-only problem only while the guard's rewrite budget (4 per 10 minutes) allows it */
       const langOnly = (p) => p.issues.filter((i) => i.severity === "high").every((i) => i.code === "language-quality");
-      let res = clean(await call(null)), pc = check(res), requests = res.requests, review = false;
+      let res = clean(await call(null)), pc = check(res), requests = res.requests, review = false, escalated = false;
+      const firstIssues = pc.issues.map((i) => i.code);          // why (if at all) a second request was needed
       if (pc.escalate && !deepMode && !sig.aborted && (!langOnly(pc) || allowRetry())) {
         /* the deterministic check found a contradiction: ONE request to the stronger model (never more) */
+        escalated = true;
         try {
           const again = clean(await call(planFor({ deep: true, level: "medium" }).slice(0, 1)));
           requests += again.requests;
@@ -968,7 +971,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
       if (review && assess) { assess.concerns = [...(assess.concerns || []), reviewConcern]; assess.flags = [...(assess.flags || []), { code: reviewConcern.code, msg: reviewConcern.en }]; }
       const note2 = res.partial ? "\n\n## ⚠️ الإجابة غير مكتملة\nتعذر إكمال جزء من التحليل بسبب خطأ أثناء التوليد. لا تعتمد هذا النص كإجابة نهائية؛ أعد المحاولة أو استخدم مصدرًا موثوقًا/مراجعًا مختصًا." : "";
       onUpdate("reason", { explanation: explanation + note2, tricks }, { chars: res.text.length, model: res.model, final: true });
-      onDone("reason", { ms: since(), chars: res.text.length, model: res.model, requests, level: res.level, tier, language: res.lang, issues: pc.issues.map((i) => i.code), stages: { solve: secs(res.ttfaMs || 0), total: secs(since()) } });
+      onDone("reason", { ms: since(), chars: res.text.length, model: res.model, requests, level: res.level, tier, language: res.lang, issues: pc.issues.map((i) => i.code), firstIssues, escalated, stages: { solve: secs(res.ttfaMs || 0), total: secs(since()) } });
     })().catch((err) => { if (isAbort(err) || sig.aborted) return; fail(err); });
   }
 

@@ -17,7 +17,7 @@ import { MODELS, LEVELS, assertModel, isBannedModel, supportsMinimal, clampLevel
 
 /* ───────── the flat schema: answer first, then the lesson parts, then the brief fields the trust layer reads ───────── */
 export const ANSWER_FIELD = "answer_letter";
-export const FIELDS = Object.freeze(["answer_letter", "short_rationale", "ask", "decode", "basics", "steps", "options", "vary", "memo", "tricks", "type", "keyword", "concepts", "data", "calc", "conf"]);
+export const FIELDS = Object.freeze(["answer_letter", "short_rationale", "why_ar", "ask", "decode", "basics", "steps", "options", "vary", "memo", "tricks", "type", "keyword", "concepts", "data", "calc", "conf"]);
 export function makeSchema() {
   const properties = {}; for (const k of FIELDS) properties[k] = { type: "STRING" };
   return { type: "OBJECT", properties, required: [...FIELDS], propertyOrdering: [...FIELDS] };

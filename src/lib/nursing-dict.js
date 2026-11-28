@@ -707,13 +707,45 @@ const ROWS = [
 ]
 ];
 
+/* terms that stay in English EXACTLY as written (never spelled in Arabic letters, never translated) */
+const KEEP = [
+  ["G6PD", "glucose-6-phosphate dehydrogenase"],
+  ["Methemoglobinemia", "methemoglobinemia"],
+  ["Co-oximetry", "co-oximetry"],
+];
+ROWS.push(
+  ["Endotracheal intubation", "endotracheal intubation", "التنبيب الرغامي"],
+  ["Pulse oximetry", "pulse oximetry", "التأكسج النبضي"],
+  ["Cyanosis", "cyanosis", "الازرقاق"],
+  ["Nursing intervention", "nursing intervention", "التدخل التمريضي"],
+  ["Alternative intervention", "alternative intervention", "التدخل البديل"],
+);
+
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/* observed bad renderings, by abbreviation (empty until real errors are seen) */
+/* observed bad renderings, by abbreviation (used for an entry that has no special replacement: the entry's own Arabic rendering is put in) */
 export const BAD_FORMS = {};
 
-export const NURSING_DICT = ROWS.map(([abbr, en, ar]) => ({
-  abbr, en, ar, bad: BAD_FORMS[abbr] || [],
+/* ── real translation errors seen in model output (v3.84.0 on a phone) → the right rendering. Matching is loose: ا/أ/إ/آ and ي/ى are interchangeable, any run of
+   spaces matches, so «التمريضى» and «التمريضي» are one error. Add a row when a new one shows up (and a test line in tests/v384-1-fixes.test.mjs). ── */
+export const BAD_FIXES = [
+  { bad: "الانبوب التداخلي", fix: "التنبيب الرغامي (Endotracheal intubation)" },
+  { bad: "التداخل التمريضي", fix: "التدخل التمريضي" },
+  { bad: "التداخل البديل", fix: "التدخل البديل" },
+  { bad: "جي 6 بي دي", fix: "G6PD", re: "ج[يى]\\s*[6٦]\\s*بي\\s*دي" },
+  { bad: "يعتمد على نقص", fix: "يعاني من نقص" },
+  { bad: "بزرقاء شديدة", fix: "بازرقاق شديد (Cyanosis)" },
+  { bad: "التأكسد النبضي", fix: "التأكسج النبضي (Pulse oximetry)" },
+  { bad: "التأكسد المشترك", fix: "Co-oximetry" },
+];
+const looseAr = (phrase) => String(phrase).trim().split(/\s+/).map((w) => esc(w).replace(/[اأإآ]/g, "[اأإآ]").replace(/[يى]/g, "[يى]")).join("\\s+");
+const AR_B = "\\u0621-\\u064A";
+/* the phrase may stand alone or carry a one-letter prefix («والتداخل», «بالتداخل»): و ف ب ك ل */
+const START = `(?:(?<![${AR_B}])|(?<=(?<![${AR_B}])[وفبكل]))`;
+const FIXERS = BAD_FIXES.map((f) => ({ ...f, rx: new RegExp(`${START}(?:${f.re || looseAr(f.bad)})(?![${AR_B}])`, "g") }));
+
+export const NURSING_DICT = [...ROWS, ...KEEP.map(([abbr, en]) => [abbr, en, null])].map(([abbr, en, ar]) => ({
+  abbr, en, ar, keep: ar === null, bad: BAD_FORMS[abbr] || [],
   re: new RegExp(`(?<![A-Za-z0-9])(?:${esc(abbr)}|${esc(en)})(?![A-Za-z0-9])`, /^[a-z]+$/.test(abbr) || abbr.length <= 3 ? "" : "i"),
 }));
 
@@ -737,21 +769,25 @@ export function glossaryBlock(entries) {
   if (!entries || !entries.length) return "";
   const head = "GLOSSARY (write these Arabic renderings exactly when the term appears):";
   let body = "";
-  for (const e of entries) { const line = `\n- ${e.abbr} = ${e.en} = ${e.ar}`; if ((head + body + line).length > MAX_BLOCK_CHARS) break; body += line; }
+  for (const e of entries) { const line = e.keep ? `\n- ${e.abbr}: keep in English exactly as written, never in Arabic letters` : `\n- ${e.abbr} = ${e.en} = ${e.ar}`; if ((head + body + line).length > MAX_BLOCK_CHARS) break; body += line; }
   return body ? head + body : "";
 }
 
-/* the safe programmatic repair: replace an OBSERVED bad rendering by the glossary one. Returns { text, fixes }. */
+/* the safe programmatic repair: an OBSERVED bad rendering becomes the right one. Returns { text, fixes }. */
 export function fixBadForms(text, { dict = NURSING_DICT } = {}) {
   let out = String(text || ""), fixes = 0;
+  if (!out) return { text: out, fixes };
+  for (const f of FIXERS) { f.rx.lastIndex = 0; out = out.replace(f.rx, () => { fixes += 1; return f.fix; }); }
   for (const e of dict) for (const bad of e.bad || []) {
-    if (!bad || !out.includes(bad)) continue;
+    if (!bad || !e.ar || !out.includes(bad)) continue;
     out = out.split(bad).join(e.ar); fixes += 1;
   }
   return { text: out, fixes };
 }
 export const hasBadForm = (text, { dict = NURSING_DICT } = {}) => {
-  const t = String(text || "").toLowerCase(); const hits = [];
-  for (const e of dict) for (const bad of e.bad || []) if (bad && t.includes(String(bad).toLowerCase())) hits.push(`${e.abbr}:${bad}`);
+  const t = String(text || ""), hits = [];
+  for (const f of FIXERS) { f.rx.lastIndex = 0; if (f.rx.test(t)) hits.push(`${f.bad}`); }
+  const low = t.toLowerCase();
+  for (const e of dict) for (const bad of e.bad || []) if (bad && low.includes(String(bad).toLowerCase())) hits.push(`${e.abbr}:${bad}`);
   return hits;
 };

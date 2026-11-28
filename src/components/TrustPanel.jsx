@@ -37,6 +37,7 @@ export default function TrustPanel({ trust, onSecondOpinion, second }) {
         <div className="trust-draft" role="status">
           <b>إجابة مبدئية: {trust.draft.letter}</b>
           {trust.draft.rationale && <div dir="ltr">{trust.draft.rationale}</div>}
+          {trust.draft.ar && <div>{trust.draft.ar}</div>}
           <small>لسه بتتراجع بالفحوصات التلقائية قبل ما تتعتمد</small>
         </div>
       )}

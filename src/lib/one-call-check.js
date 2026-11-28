@@ -10,9 +10,39 @@ const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 export const normDigits = (s) => String(s || "").replace(/[٠-٩]/g, (d) => AR_DIGITS.indexOf(d)).replace(/٫/g, ".").replace(/٬/g, "").replace(/(\d),(?=\d{3}(?!\d))/g, "$1");   // 25,000 → 25000
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/* a part written by the model: no code fences, no heading line of its own (the app adds the headings), no stray markers */
+/* ── the check / cross marks are the APP's, never the model's ──
+   v3.84.0 on a phone: the instructions showed the pattern "<option> ✅ or ❌", the model copied it onto EVERY option, the check read "all options are correct", raised a false
+   contradiction, paid an escalation request (2.4 s became 27 s) and showed «not sure». Now the prompt names no mark at all, any mark the model still writes is removed,
+   and the marks are put on the options by CODE: ✅ on the option(s) of answer_letter, ❌ on the others. */
+const M = "(?:✅|✔️?|✓|☑️?|❌|✗|✘|✖️?|❎)";
+const MARK_RUN = new RegExp(`\\s*${M}(?:\\s*(?:or|and|\\/|\\||,|،|أو|و)\\s*${M})*\\s*`, "gu");
+const TEMPLATE_PAIR = new RegExp(`${M}\\s*(?:or|\\/|\\||أو)\\s*${M}`, "gu");
+export const stripMarks = (s) => String(s == null ? "" : s).replace(MARK_RUN, " ").replace(/[ \t]{2,}/g, " ").replace(/[ \t]+$/gm, "");
+export const stripTemplateMarks = (s) => String(s == null ? "" : s).replace(TEMPLATE_PAIR, "").replace(/[ \t]{2,}/g, " ");
+
+const OPT_START = /^([\s>*•\-]*)(\**)\s*([A-H])\s*(?:[):]|\.(?=\s*[A-Z0-9*\u0621-\u064A]))/;
+const BULLET = /^\s*(?:>\s*|[-•]\s+|\*(?!\*)\s+)?/;
+export function markOptions(optionsText, letters) {
+  const lines = String(optionsText == null ? "" : optionsText).replace(/\r/g, "").split("\n");
+  const right = new Set(letters || []);
+  return lines.map((raw) => {
+    if (!OPT_START.test(raw)) return stripMarks(raw);
+    const lead = BULLET.exec(raw)[0], bullet = lead.trim(), body = stripMarks(raw.slice(lead.length)).trim();
+    const L = /([A-H])\s*[).:]/.exec(body)[1];
+    const mark = !(letters && letters.length) ? "" : right.has(L) ? "✅" : "❌";
+    const head = bullet ? bullet + " " : "";
+    if (!mark) return `${head}${body}`;
+    const bold = /^(\*\*[A-H]\s*[).:][^*]*\*\*)([\s\S]*)$/.exec(body);                       // **A) text** — reason
+    let out;
+    if (bold) out = `${bold[1]} ${mark}${bold[2] && !bold[2].startsWith(" ") ? " " : ""}${bold[2]}`;
+    else { const dash = body.search(/\s[—–]\s/); out = dash > 0 ? `${body.slice(0, dash)} ${mark}${body.slice(dash)}` : `${body} ${mark}`; }
+    return `${head}${out}`.replace(/[ \t]{2,}/g, " ").trim();
+  }).join("\n");
+}
+
+/* a part written by the model: no code fences, no heading line of its own (the app adds the headings), no template leftovers */
 export function cleanField(s) {
-  return String(s == null ? "" : s).replace(/\r/g, "").replace(/```[a-z]*\n?|```/gi, "").split("\n").filter((l) => !/^\s*#{1,4}\s/.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return stripTemplateMarks(String(s == null ? "" : s)).replace(/\r/g, "").replace(/```[a-z]*\n?|```/gi, "").split("\n").filter((l) => !/^\s*#{1,4}\s/.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export const LETTERS_RE = /^[A-H](?:\s*[,،&/]\s*[A-H]|\s+and\s+[A-H])*$/i;
@@ -32,6 +62,9 @@ export function parseOptionMarks(optionsText) {
   return out;
 }
 
+/* a numbered line is always "N. text": «2Check the airway» and «2.Check» come out as «2. Check the airway» */
+export const numberLines = (t) => String(t || "").split("\n").map((l) => l.replace(/^(\s*)(\d{1,2})\s*[.)\-:]?\s*(?=[A-Za-z\u0621-\u064A*])/, "$1$2. ")).join("\n");
+
 /* ───────── 1 · the screen text ───────── */
 /* the memorization part is kept ONLY when it holds a real mnemonic / acronym (or the item is not easy), is short, and is not just the answer again */
 const ACRONYM = /(?:\b[A-Z]{3,}\b|\b(?:[A-Z]\s*[-–=]\s*){2,}[A-Z]\b|mnemonic)/;
@@ -49,20 +82,24 @@ export function gateMemo(out, tier = "medium") {
 
 export function composeLesson(out, H, { tier = "medium" } = {}) {
   out = { ...out, memo: gateMemo(out, tier) };
-  const part = (heading, key) => { const t = cleanField(out[key]); return t ? `${heading}\n${t}` : ""; };
-  const raw = cleanField(out.answer_letter), letters = answerLetters(raw), why = cleanField(out.short_rationale);
+  const raw = cleanField(out.answer_letter), letters = answerLetters(raw);
+  const optionsText = markOptions(cleanField(out.options), letters);                  // ✅ / ❌ put by code from answer_letter
+  const view = { ...out, options: optionsText, steps: numberLines(cleanField(out.steps)) };
+  const part = (heading, key) => { const t = key === "options" ? optionsText.trim() : cleanField(view[key]); return t ? `${heading}\n${t}` : ""; };
+  const why = cleanField(out.short_rationale), ar = cleanField(out.why_ar).replace(/\s*\n\s*/g, " ");
+  const reason = why && ar ? `${why} — ${ar}` : why || ar;                            // English reason — the same reason in Arabic, on ONE line
   const answer = !raw ? "" : letters.length
-    ? `${H.answer}\n- **${letters.join(", ")})**${why ? ` ${why}` : ""}`
-    : `${H.answer}\n- **${raw}**${why ? `\n- ${why}` : ""}`;
+    ? `${H.answer}\n- **${letters.join(", ")})**${reason ? ` ${reason}` : ""}`
+    : `${H.answer}\n- **${raw}**${reason ? `\n- ${reason}` : ""}`;
   const explanation = [part(H.ask, "ask"), part(H.decode, "decode"), part(H.basics, "basics"), part(H.steps, "steps"), part(H.options, "options"), answer, part(H.vary, "vary"), part(H.memo, "memo")].filter(Boolean).join("\n\n");
-  return { explanation, tricks: cleanField(out.tricks) };
+  return { explanation, tricks: cleanField(out.tricks), options: optionsText };
 }
 
 /* ───────── 2 · the brief the trust layer reads ───────── */
 export function makeBrief(out) {
   const one = (s) => cleanField(s).replace(/\s*\n\s*/g, " ").trim();
   const raw = one(out.answer_letter), letters = answerLetters(raw);
-  const marks = parseOptionMarks(out.options);
+  const marks = parseOptionMarks(markOptions(cleanField(out.options), letters));
   const lines = [
     `PREMISE: ${one(out.short_rationale).split(/\s+/).slice(0, 20).join(" ")}`,
     `ANSWER: ${letters.length ? letters.join(", ") : raw}`,
@@ -90,7 +127,7 @@ export function parseData(s) {
 
 export function postCheck(out, { stem = "", dict, language = null } = {}) {
   const fixed = { ...out }; const issues = []; let fixes = 0;
-  const textKeys = ["short_rationale", "ask", "decode", "basics", "steps", "options", "vary", "memo", "tricks", "concepts"];
+  const textKeys = ["short_rationale", "why_ar", "ask", "decode", "basics", "steps", "options", "vary", "memo", "tricks", "concepts"];
   /* repair: an observed bad rendering becomes the glossary rendering (safe string replacement) */
   const dopts = dict ? { dict } : undefined;
   for (const k of textKeys) { const r = fixBadForms(fixed[k], dopts); if (r.fixes) { fixed[k] = r.text; fixes += r.fixes; } }
@@ -102,12 +139,7 @@ export function postCheck(out, { stem = "", dict, language = null } = {}) {
   if (!raw) issues.push({ code: "no-answer", severity: "high", detail: "answer_letter is empty" });
   else if (lettered && !letters.length && !/open|source-only/i.test(String(fixed.type || ""))) issues.push({ code: "no-letter", severity: "high", detail: `the source has lettered options but the answer is "${raw}"` });
 
-  /* every option mark must agree with the chosen letter(s) */
-  const marks = parseOptionMarks(fixed.options), yes = marks.filter((o) => o.mark === "yes").map((o) => o.letter);
-  if (letters.length && marks.length >= 2 && yes.length) {
-    const a = [...letters].sort().join(""), b = [...yes].sort().join("");
-    if (a !== b) issues.push({ code: "marks-mismatch", severity: "high", detail: `answer ${letters.join(",")} but ✅ on ${yes.join(",")}` });
-  }
+  /* (v3.84.1) the ✅ / ❌ marks are put by code from answer_letter, so they cannot disagree with it: the old "marks vs letter" check is gone with the false alarms it raised */
   /* an explicit "the correct answer is X" anywhere else must name the same letter */
   if (letters.length === 1) {
     const prose = normDigits(["short_rationale", "basics", "steps", "vary", "memo", "tricks"].map((k) => fixed[k] || "").join("\n"));
@@ -126,7 +158,7 @@ export function postCheck(out, { stem = "", dict, language = null } = {}) {
     }
   }
   /* language quality (the output guard's own "how bad was it" number): a lot of repairs means the small model wrote badly → ONE rewrite by the stronger model, within the guard's budget */
-  if (language && language.rewrite) issues.push({ code: "language-quality", severity: "high", detail: `${language.badness} repairs (${language.fixes} spelling, ${language.leaks} leaks, ${language.glitched} glitches)` });
+  if (language && language.rewrite) issues.push({ code: "language-quality", severity: "high", detail: `${language.badness} points (${language.fixes} spelling, ${language.leaks} leaks, ${language.glitched} glitches, ${language.englishOnly || 0} English lines without Arabic)` });
   if (/calc/i.test(String(fixed.type || "")) && !cleanField(fixed.calc)) issues.push({ code: "calc-missing", severity: "medium", detail: "a calculation item without its calculation" });
   return { out: fixed, issues, fixes, escalate: issues.some((i) => i.severity === "high") };
 }

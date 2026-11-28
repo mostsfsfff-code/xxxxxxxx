@@ -85,6 +85,16 @@ export function looksGlitched(s) {
 /* true when the text contained letters of a foreign script (used to warn the model on a retry) */
 export const hasForeignScript = (s) => typeof s === "string" && new RegExp(FOREIGN.source).test(s);
 
+/* v3.84.2 · numbers stay NUMBERS (the rule lives in the one-call prompt, prompts.js; it is NOT in ARABIC_RULE because tests/budget.test.mjs freezes the legacy prompt sizes). A phone test showed «ثمانية وعشرون عاما», «خمسة وثمانين في المية», «مئة في المية»: ages, percentages, doses, lab values and ranges are read at a glance
+   as digits, and a spelled-out dose is a medication-error risk. */
+export const NUMBERS_RULE = "Numbers, ages, percentages, doses and ranges are always digits (28, 85%, 20 mg), never words.";
+
+/* v3.84.2 · «Oxygen fixation trap (English):» — a language label leaked from the template into the trap titles. Removed wherever it sits before the colon or inside the bold title. */
+export function stripLangTag(s) {
+  if (!s || typeof s !== "string") return s;
+  return s.replace(/[ \t]*\((?:English|Eng\.?|EN|الإنجليزية|الانجليزية|إنجليزي|انجليزي|بالإنجليزي(?:ة)?|بالانجليزي(?:ة)?)\)(?=\s*(?:\*{1,2})?\s*[:：\-–—]|\s*\*{1,2})/gi, "");
+}
+
 /* the sentence added to every prompt that makes the model write Arabic */
 export const ARABIC_RULE = `\nWRITING RULE (strict): write only in Arabic (standard letters only) and English (Latin letters). Never output a letter from any other script (no Hindi/Devanagari, Thai, Cyrillic, Hebrew, Chinese, Japanese, Korean …) and never use rare Arabic-script letters (ڭ ڤ پ چ گ ژ ۼ …). Spell foreign sounds with standard Arabic letters: ng → نج, v → ف, p → ب, ch → تش, g → ج. Never put Latin letters inside an Arabic word and never glue an Arabic word to an English one: every Arabic word is spelled completely in Arabic letters, every English word stays whole, and the two are separated by a space. Keep medical terms in English: drug names, lab tests, abbreviations and every medical term stay in English letters even inside an Arabic sentence (write "Prazole" not a made-up Arabic spelling of it: a transliteration often turns into a different real word). Use plain, common Arabic words (the everyday vocabulary of a university student), never rare or invented words. ${SPELLING_RULE} ${FACT_RULE} ${NO_ECHO_RULE}`;
 

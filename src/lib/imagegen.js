@@ -114,7 +114,7 @@ async function runDiagram({ apiKey, ctx, request, atts, signal, prev, bilingual 
         apiKey, task: "lesson:diagram", signal, models: imgModels(lists),
         system: infoSystem({ bilingual: bi, avoidType: !redo && prev && prev.type ? prev.type : "" }) + (bad ? `\n\nYour previous reply could not be drawn (${bad}). Reply again with a valid JSON object that follows the rules.` : ""),
         parts: [...refs, { text: `CONTEXT — the question and lesson he is studying:\n${cap(ctx.question, 2000)}\n${cap(ctx.explanation, 3500)}\n\nSTUDENT REQUEST: ${request}${redoNote}` }],
-        spec: { levels: ["low", "minimal"], budget: 512 }, maxOut: bi ? 6000 : 3500, hedgeMs: 6000, firstMs: 30000, idleMs: 25000,
+        spec: { levels: ["medium"], budget: 1024 }, maxOut: bi ? 6000 : 3500, hedgeMs: 6000, firstMs: 30000, idleMs: 25000,
       });
       const spec = parseInfo(j.text);
       const res = toSvg(spec, { avoid: prev && prev.style, bilingual: bi });
@@ -130,7 +130,7 @@ async function runDiagram({ apiKey, ctx, request, atts, signal, prev, bilingual 
       apiKey, task: "lesson:diagram", signal, models: imgModels(lists),
       system: DIAGRAM_SYSTEM + (last ? `\n\nYour previous SVG was not valid XML (${last}). Output a corrected, well-formed SVG.` : ""),
       parts: [...refs, { text: `CONTEXT — the question and lesson he is studying:\n${cap(ctx.question, 1800)}\n${cap(ctx.explanation, 1800)}\n\nSTUDENT REQUEST: ${request}\n\nDraw it as one SVG.` }],
-      spec: { levels: ["minimal", "low"], budget: 0 }, maxOut: 9000, hedgeMs: 15000, firstMs: 60000, idleMs: 45000,
+      spec: { levels: ["medium"], budget: 1024 }, maxOut: 9000, hedgeMs: 15000, firstMs: 60000, idleMs: 45000,
     });
     try { return { mime: "image/svg+xml", data: toB64(cleanSvg(out.text)), text: "" }; }
     catch (e) { last = e.svgError || e.message; if (attempt) throw e; }

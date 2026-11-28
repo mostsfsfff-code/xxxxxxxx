@@ -181,7 +181,7 @@ export function render(res) {
 
 /* v3.82 · an INVENTED acronym ("HIT = Halt It Today": ordinary words picked only to spell the letters) is never shown, not even in the AI-suggested box.
    Kept: standard exam mnemonics, and a real expansion of a term (it is defined elsewhere in the answer / source, or built from long medical words). */
-const STD_ACR = new Set(["ABC", "ABCS", "ABCDE", "SBAR", "ISBAR", "MONA", "RICE", "FAST", "BEFAST", "PASS", "SAMPLE", "OPQRST", "PQRST", "ADPIE", "DOPE", "MARCH", "SOAP", "CAGE", "APGAR", "PEARRL", "MUDPILES", "SLUDGE", "DUMBELS", "HEENT", "TICLS", "ACLS", "BLS", "CPR", "AVPU", "GCS", "ADLS", "SIRS", "CURB", "TORCH", "STAT"]);
+export const STD_ACR = new Set(["ABC", "ABCS", "ABCDE", "SBAR", "ISBAR", "MONA", "RICE", "FAST", "BEFAST", "PASS", "SAMPLE", "OPQRST", "PQRST", "ADPIE", "DOPE", "MARCH", "SOAP", "CAGE", "APGAR", "PEARRL", "MUDPILES", "SLUDGE", "DUMBELS", "HEENT", "TICLS", "ACLS", "BLS", "CPR", "AVPU", "GCS", "ADLS", "SIRS", "CURB", "TORCH", "STAT"]);
 const initialsOf = (w) => w.map((x) => x[0].toUpperCase()).join("");
 const normLetters = (x) => String(x).toLowerCase().replace(/[^a-z]/g, "");
 export function definedAcronyms(text) {

@@ -13,10 +13,11 @@ import { isBigAsk, isLibraryAsk, localOutline, runSliced, PLAN_SYSTEM, sliceInst
 import { getEnginePrefs } from "./providers.js";
 import { readSources } from "./sources.js";
 import { findSaved, saveAnswer, placeOf } from "./reuse.js";
+import { needsDeepThinking } from "./think-router.js";
 
 /* v3.26 — the tutor chat was slow for three reasons, all fixed here:
    1 · it ALWAYS asked Gemini to think at the "high" level (4096-token budget): seconds of silence before the first word, for a
-       "what does this mean?" question. Now a normal question thinks "low"; an objection, a calculation or a "compare / why" gets "medium".
+       "what does this mean?" question. v3.84.2: the floor is "medium" (never "low" / "minimal"); a calculation, a select-all or a multi-condition question gets "high".
    2 · for study material, every message re-sent the whole PDF / page images (up to 14 MB). Now they are uploaded once and remembered.
    3 · the library context sat inside the system prompt, so the system prompt changed on every message and Gemini's automatic prompt
        cache never hit. Now the system prompt is the same for the whole conversation and the changing part goes last.
@@ -39,9 +40,11 @@ export function isEasyAsk(text, { files = 0, turns = 1 } = {}) {
 }
 export function thinkFor(text) {
   const t = String(text || "");
+  /* v3.84.2: never below "medium"; a calculation / select-all / multi-condition / safety-critical question thinks at "high" */
+  if (needsDeepThinking(t).high) return { levels: ["high"], budget: 4096 };
   return HARD.test(t) || t.length > 400
-    ? { levels: ["medium", "low"], budget: 2048 }
-    : { levels: ["low", "minimal"], budget: 1024 };
+    ? { levels: ["medium"], budget: 2048 }
+    : { levels: ["medium"], budget: 1024 };
 }
 /* ── Reply level (v3.27) ──
    The student chooses how much effort the tutor puts into the next answers. The level decides WHICH MODEL answers and HOW HARD it thinks:
@@ -96,13 +99,13 @@ export function replyPlan(levelId, lists, text, { easy = false } = {}) {
     const lite = fast.filter((m) => /lite/.test(m));
     return {
       id, models: uniq([...lite, ...fast.filter((m) => !/lite/.test(m)), ...pro]),
-      think: { levels: ["minimal", "low"], budget: 0 }, maxOut: 4000, firstMs: 30000, idleMs: 45000, engineMode: "speed", hedgeClass: null, slice: false,
+      think: { levels: ["medium"], budget: 1024 }, maxOut: 4000, firstMs: 30000, idleMs: 45000, engineMode: "speed", hedgeClass: null, slice: false,
     };
   }
   if (id === "deep") {
     return {
       id, models: uniq([...pro, ...fast]),
-      think: { levels: ["medium", "low"], budget: 4096 }, maxOut: 20000, firstMs: 150000, idleMs: 90000, engineMode: "quality", hedgeClass: "solve", slice: true,
+      think: { levels: ["medium"], budget: 4096 }, maxOut: 20000, firstMs: 150000, idleMs: 90000, engineMode: "quality", hedgeClass: "solve", slice: true,
     };
   }
   if (id === "max") {
@@ -111,7 +114,7 @@ export function replyPlan(levelId, lists, text, { easy = false } = {}) {
       think: { levels: ["high"], budget: 16384 }, maxOut: 32000, firstMs: 240000, idleMs: 150000, engineMode: "quality", hedgeClass: "solve", slice: false,
     };
   }
-  if (easy) return { id: "balanced", models: weakFirst([...fast, ...pro]), think: { levels: ["minimal", "low"], budget: 0 }, maxOut: CFG.maxOut, firstMs: CFG.firstMs, idleMs: CFG.idleMs, engineMode: null, hedgeClass: null, slice: false, easy: true };
+  if (easy) return { id: "balanced", models: weakFirst([...fast, ...pro]), think: { levels: ["medium"], budget: 1024 }, maxOut: CFG.maxOut, firstMs: CFG.firstMs, idleMs: CFG.idleMs, engineMode: null, hedgeClass: null, slice: false, easy: true };
   return { id: "balanced", models: uniq([...fast, ...pro]), think: thinkFor(text), maxOut: CFG.maxOut, firstMs: CFG.firstMs, idleMs: CFG.idleMs, engineMode: null, hedgeClass: null, slice: true };
 }
 
@@ -257,7 +260,7 @@ export async function askChat({ apiKey, history, ctx, chipIds = [], attach = [],
       onProgress: (p) => onStage && onStage({ kind: "write", n: p.n, done: p.done }),
       ask: (kind, cb) => {
         if (kind === "plan") {
-          return one(PLAN_SYSTEM, `${cap(turns, 3500)}\n\nReturn the JSON outline for the student's last message.`, "lesson:chatplan", { levels: ["minimal", "low"], budget: 0 }, 1200, null,
+          return one(PLAN_SYSTEM, `${cap(turns, 3500)}\n\nReturn the JSON outline for the student's last message.`, "lesson:chatplan", { levels: ["medium"], budget: 1024 }, 1200, null,
             { models: quickModels, firstMs: CFG.firstMs, idleMs: CFG.idleMs, search: false });
         }
         return one(system + sliceInstruction(kind.outline, kind.slice), userFor(kind.outline, kind.slice), "lesson:chatpart", think, plan.maxOut, cb);

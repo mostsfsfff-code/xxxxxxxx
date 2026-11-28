@@ -7,7 +7,7 @@ export const MODELS = Object.freeze({
   primary: "gemini-3.5-flash-lite",       // every ordinary analysis
   fallback: "gemini-3.1-flash-lite",      // instant fail-over (another model = another quota)
   escalation: "gemini-3.6-flash",         // «أقوى تحليل» + the one escalation after a failed deterministic check
-  escalationAlt: "gemini-3.8-flash",      // same role; does NOT accept thinkingLevel "minimal"
+  escalationAlt: "gemini-3.8-flash",      // same role
 });
 
 /* names that must never be requested: a moving alias, a retired model, a model that is switched off or redirected */
@@ -20,16 +20,24 @@ export function assertModel(m) {
   return m;
 }
 
-/* thinking levels (Gemini 3+): the only knob. Never a token budget. */
-export const LEVELS = Object.freeze(["minimal", "low", "medium", "high"]);
-export const supportsMinimal = (m) => !/gemini-3\.8-flash$/i.test(String(m || ""));
-export const clampLevel = (m, l) => (l === "minimal" && !supportsMinimal(m) ? "low" : l);
+/* thinking levels (Gemini 3+): the only knob. Never a token budget.
+   v3.84.2 · HARD RULE: "minimal" and "low" are NEVER sent, in any mode, for any question. A phone test of a double-trap item (methemoglobinemia + G6PD) answered in 0.9 s at "low":
+   the model rushed to methylene blue (contraindicated in G6PD deficiency) and then invented a justification. "medium" costs about 3 s and 500–1100 thinking tokens and stops that.
+   The floor is enforced in ONE place (clampLevel) that every request path goes through, and again by the request linter and by tests/v384-2-thinking-floor.test.mjs. */
+export const MIN_LEVEL = "medium";
+export const BANNED_LEVELS = Object.freeze(["minimal", "low"]);
+export const LEVELS = Object.freeze(["medium", "high"]);                 // the only levels a request body may carry
+export const MIN_BUDGET = 1024;                                           // Gemini 2.x only (a token budget): the "medium" equivalent; never 0 / 128 / 512
+export const supportsMinimal = () => false;                              // kept for old imports: "minimal" is not accepted anywhere any more
+/* any value → "medium" or "high": minimal / low / unknown / missing are raised to medium */
+export const clampLevel = (m, l) => (String(l || "").toLowerCase() === "high" ? "high" : "medium"); // eslint-disable-line no-unused-vars
+export const clampBudget = (b) => Math.max(MIN_BUDGET, Number.isFinite(Number(b)) ? Number(b) : 0);
 
 /* how long a request may stay silent before it is given up and the fallback model is asked INSTEAD (no sleep, no waiting).
-   Measured on a real free key: the slowest first byte was 7.0 s (minimal) · 6.6 s (low) · 11.9 s (medium) · 15.7 s (high);
+   Measured on a real free key: the slowest first byte was 11.9 s (medium) · 15.7 s (high);
    these are the measured limits with room to spare (they are written for a thinking model that sends nothing until it has thought). */
-export const FIRST_BYTE_MS = { minimal: 11700, low: 11700, medium: 20800, high: 32500 };
-export const firstByteMs = (level) => FIRST_BYTE_MS[level] || FIRST_BYTE_MS.high;
+export const FIRST_BYTE_MS = { medium: 20800, high: 32500 };
+export const firstByteMs = (level) => FIRST_BYTE_MS[clampLevel(null, level)];
 export const IDLE_MS = 45000;           // silence AFTER the first byte
 export const TOTAL_MS = 240000;         // one attempt, start to end
 export const MAX_OUT = 16384;           // enough room for the hidden thinking AND the whole answer

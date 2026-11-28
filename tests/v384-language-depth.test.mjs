@@ -39,7 +39,7 @@ test("the prompt: the depth, the bilingual contract and the 'mnemonic only when 
     const s = p(t);
     assert.match(s, /NOT an essay/); assert.match(s, /One language per clause/); assert.match(s, /never an English clause/); assert.match(s, /never word by word/);
     assert.match(s, /not sure of the standard Arabic term, keep the English term/); assert.match(s, /Never invent an Arabic term/); assert.match(s, /never spelled in Arabic letters and never translated/); assert.match(s, /THE EXPLANATION IS IN ARABIC/); assert.ok(!/✅|❌/.test(s), "the prompt names no check or cross mark");
-    assert.match(s, /memo: ONLY when the item rests on a list/); assert.match(s, /leave memo EMPTY/); assert.match(s, /never write a mnemonic just to fill the part/);
+    assert.match(s, /memo: leave it EMPTY unless the item itself asks/); assert.match(s, /NEVER invent an acronym/); assert.match(s, /memo stays empty/);
     assert.ok(!/propertyOrdering|responseSchema|\{\s*"/.test(s), "the structure lives in the schema only");
   }
 });
@@ -147,8 +147,8 @@ test("createAnalysis: an easy question gets no memorization filler; a hard one k
     const H = headingsFor([]);
     let key = fresh(); behaviour["gemini-3.5-flash-lite"] = (b) => (b.generationConfig.responseSchema ? { reply: reply({ short_rationale: "Diaphoresis is a sign of hypoglycemia.", answer_letter: "A", options: "- **A) Diaphoresis** ✅ — صح\n- **B) Kussmaul** ❌ — غلط", memo: "> Sweating shows low sugar.\nالعرق يعني سكر واطي." }) } : { reply: "{}" });
     const easy = await analyse({ key, stem: EASY }); assert.ok(!easy.reason.includes(H.memo), "no memo section for an easy item");
-    key = fresh(); behaviour["gemini-3.5-flash-lite"] = (b) => (b.generationConfig.responseSchema ? { reply: reply({ answer_letter: "B", type: "calculation", data: "weight=82 kg; dose=18 units/kg/hr; units=25000 units; volume=500 mL", calc: "82 x 18 = 1476; 1476 / 50 = 29.5 mL/hr", options: "- **A) 20 mL/hr** ❌ — x\n- **B) 29.5 mL/hr** ✅ — y\n- **C) 41 mL/hr** ❌ — x\n- **D) 59 mL/hr** ❌ — x", short_rationale: "82 kg x 18 units = 1476 units per hour, divided by 50 units per mL.", memo: "> **DRIP** — Dose, Rate, Infusion, Pump\nالجرعة ثم المعدل ثم المحلول ثم المضخة" }) } : { reply: "{}" });
-    const hard = await analyse({ key, stem: HARD }); assert.ok(hard.reason.includes(H.memo) && hard.reason.includes("DRIP"));
+    key = fresh(); behaviour["gemini-3.5-flash-lite"] = (b) => (b.generationConfig.responseSchema ? { reply: reply({ answer_letter: "B", type: "calculation", data: "weight=82 kg; dose=18 units/kg/hr; units=25000 units; volume=500 mL", calc: "82 x 18 = 1476; 1476 / 50 = 29.5 mL/hr", options: "- **A) 20 mL/hr** ❌ — x\n- **B) 29.5 mL/hr** ✅ — y\n- **C) 41 mL/hr** ❌ — x\n- **D) 59 mL/hr** ❌ — x", short_rationale: "82 kg x 18 units = 1476 units per hour, divided by 50 units per mL.", memo: "> **SBAR** — Situation, Background, Assessment, Recommendation\nالجرعة ثم المعدل ثم المحلول ثم المضخة" }) } : { reply: "{}" });
+    const hard = await analyse({ key, stem: HARD }); assert.ok(hard.reason.includes(H.memo) && hard.reason.includes("SBAR"));
   } finally { C.FLAGS.oneCall = false; }
 });
 

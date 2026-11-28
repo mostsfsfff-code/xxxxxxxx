@@ -310,8 +310,8 @@ export function toMessages(system, parts, lane) {
 
 /* the thinking level the app asks for → the lane's own knob (only models that have one) */
 export const effortFor = (spec) => {
-  const l = (spec && spec.levels && spec.levels[0]) || "low";
-  return l === "high" ? "high" : l === "medium" ? "medium" : "low";
+  const l = (spec && spec.levels && spec.levels[0]) || "medium";
+  return l === "high" ? "high" : "medium";                                // v3.84.2: never "low"
 };
 
 /* Gemini-style parts → Anthropic's message content (text blocks and base64 image blocks) */

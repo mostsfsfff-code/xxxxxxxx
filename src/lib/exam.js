@@ -245,7 +245,7 @@ export async function makeExam({ apiKey, request, questions, topics, focusId, fo
     try {
       const res = await runTask({
         apiKey, models, task: "exam:part", system: SYSTEM, parts: [...files, { text: user }],
-        spec: { levels: ["low", "minimal"], budget: 1024 }, maxOut: 6000 + n * 1400,
+        spec: { levels: ["medium"], budget: 1024 }, maxOut: 6000 + n * 1400,
         hedgeMs: 10000, firstMs: 90000, idleMs: 45000, signal: inner.signal, onNotice,
         onText: (t) => { absorb(b, t); emit(); },
       });

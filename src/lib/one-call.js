@@ -13,7 +13,7 @@ import { GATEWAY_URL } from "./config.js";
 import * as Ring from "./keyring.js";
 import { trackRequest, nextResetMs } from "./usage.js";
 import { noteSend, refundSend, noteQuotaError, paceMs, finishedToday, noteTtft, noteHealth } from "./quota.js";
-import { MODELS, LEVELS, assertModel, isBannedModel, supportsMinimal, clampLevel, firstByteMs, IDLE_MS, TOTAL_MS, MAX_OUT } from "./models.js";
+import { MODELS, LEVELS, BANNED_LEVELS, assertModel, isBannedModel, clampLevel, firstByteMs, IDLE_MS, TOTAL_MS, MAX_OUT } from "./models.js";
 
 /* ───────── the flat schema: answer first, then the lesson parts, then the brief fields the trust layer reads ───────── */
 export const ANSWER_FIELD = "answer_letter";
@@ -34,9 +34,8 @@ export function lintBody(model, body) {
   if (!Array.isArray(c) || !c.length) v.push("contents is empty");
   else if (c[c.length - 1].role === "model") v.push("last turn has role=model (prefill → 400)");
   const gc = body.generationConfig || {}, tc = gc.thinkingConfig;
-  if (!tc || !LEVELS.includes(tc.thinkingLevel)) v.push("thinkingConfig.thinkingLevel missing or invalid");
+  if (!tc || !LEVELS.includes(tc.thinkingLevel)) v.push(tc && BANNED_LEVELS.includes(String(tc.thinkingLevel).toLowerCase()) ? `thinkingLevel "${tc.thinkingLevel}" is forbidden: the minimum is "medium"` : "thinkingConfig.thinkingLevel missing or invalid");
   if (tc && tc.includeThoughts === true) v.push("includeThoughts must be off");
-  if (tc && tc.thinkingLevel === "minimal" && !supportsMinimal(model)) v.push(`thinkingLevel=minimal is not supported by ${model}`);
   if (!(gc.maxOutputTokens >= 4096)) v.push("maxOutputTokens too small: hidden thinking could swallow the answer");
   if (!body.systemInstruction) v.push("systemInstruction missing");
   if (v.length) throw Object.assign(new Error("request body lint failed: " + v.join("; ")), { lint: v, fatal: true });
@@ -136,10 +135,11 @@ async function attempt({ key, model, level, body, signal, onField, onChunk }) {
 /* ───────── which (key, model) pairs may be asked, in order ───────── */
 const keysFor = (apiKey) => (GATEWAY_URL ? [""] : (() => { const k = Ring.candidates("gemini", { extra: apiKey }); return k.length ? k : (apiKey ? [apiKey] : []); })());
 
-export function planFor({ deep = false, level = "low" } = {}) {
+export function planFor({ deep = false, level = "medium" } = {}) {
   /* «أقوى تحليل»: ONE request on the stronger model first; everything else: Flash-Lite, then the other Flash-Lite generation */
-  if (deep) return [{ model: MODELS.escalation, level: level === "low" || level === "minimal" ? "medium" : level }, { model: MODELS.primary, level: "high" }, { model: MODELS.fallback, level: "high" }];
-  return [{ model: MODELS.primary, level }, { model: MODELS.fallback, level }];
+  if (deep) return [{ model: MODELS.escalation, level: clampLevel(null, level) }, { model: MODELS.primary, level: "high" }, { model: MODELS.fallback, level: "high" }];
+  const lv = clampLevel(null, level);
+  return [{ model: MODELS.primary, level: lv }, { model: MODELS.fallback, level: lv }];
 }
 
 const MAX_PACE_PAUSE_MS = 15000;
@@ -151,7 +151,7 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 });
 
 /* the engine. Resolves with the parsed object; rejects with an error shaped like the rest of the app's errors (busy / fatal / daily …). */
-export async function runOneCall({ apiKey, system, parts, level = "low", deep = false, plan, maxOut = MAX_OUT, signal, onField, onChunk, onAttempt, onNotice } = {}) {
+export async function runOneCall({ apiKey, system, parts, level = "medium", deep = false, plan, maxOut = MAX_OUT, signal, onField, onChunk, onAttempt, onNotice } = {}) {
   const steps = plan || planFor({ deep, level });
   const keys = keysFor(apiKey);
   const cands = [];

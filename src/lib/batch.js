@@ -38,7 +38,7 @@ export async function detectQuestions({ apiKey, items, note, signal }) {
   const res = await runTask({
     apiKey, models: [...lists.fast, ...lists.pro], task: "batch:detect", system: SYSTEM,
     parts: [...sourceParts(src.doc, src.imageUrl), { text: `FILES (${items.length}):\n${names}\n\nSTUDENT'S NOTE: ${String(note || "").trim().slice(0, 600) || "(none: analyse every question)"}\n\nReturn the JSON now.` }],
-    spec: { levels: ["medium", "low"], budget: 2048 }, maxOut: 6000, hedgeMs: 7000, firstMs: 60000, idleMs: 40000, signal, onText: () => {},
+    spec: { levels: ["medium"], budget: 2048 }, maxOut: 6000, hedgeMs: 7000, firstMs: 60000, idleMs: 40000, signal, onText: () => {},
   });
   let data;
   try { data = parseJson(res.text); } catch (e) { throw Object.assign(new Error("ما قدرتش أقسّم الأسئلة. جرّب تاني."), { detail: "batch: bad json" }); }

@@ -10,7 +10,7 @@
      5. untangle           a line that switches language 3+ times becomes one line per "English — Arabic" pair (nothing is dropped, nothing is reworded)
    Nothing here calls the network. Clean text passes through unchanged. */
 
-import { fixText, looksGlitched } from "./text.js";
+import { fixText, looksGlitched, stripLangTag } from "./text.js";
 import { leakIndex, stripLeaks, repairArabic, selfCorrections } from "./guard.js";
 import { numberLines } from "./one-call-check.js";
 
@@ -108,7 +108,7 @@ export const MUST_EXPLAIN = Object.freeze(["ask", "decode", "basics", "steps", "
 export function polishField(text, { idx = null } = {}) {
   if (!text || typeof text !== "string") return { text: text || "", fixes: 0, leaks: 0, tangled: 0, selfFix: 0, glitched: 0 };
   const glitched = looksGlitched(text) ? 1 : 0;           // a foreign-script letter / a Latin fragment glued inside an Arabic word: the model glitched
-  let t = fixText(text);
+  let t = stripLangTag(fixText(text));                  // «Trap (English):» → «Trap:»
   const leaked = stripLeaks(t, idx, true); t = leaked.text;
   const sp = repairArabic(t); t = sp.text;
   const selfFix = selfCorrections(t);

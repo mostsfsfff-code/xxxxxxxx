@@ -40,7 +40,7 @@
 import { mergeGrounding } from "./sources.js";
 import * as Ring from "./keyring.js";
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
-import { MODELS, ALLOWED_MODELS, assertModel, clampLevel } from "./models.js";
+import { MODELS, ALLOWED_MODELS, assertModel, clampLevel, clampBudget } from "./models.js";
 import { HEDGING, MODEL_FAST, MODEL_PRO, GATEWAY_URL, GATEWAY_TOKEN, API_BASE_URL, NET, PAID, cap, SERVICE_TIER } from "./config.js";
 import { tierOf, taskClass, mediaOf, estimateTokens, tierStages, planLanes, hedgeDelayMs, nextReadyIn, readyLanes, begin as laneBegin, noteOk, noteBusy, noteDead, noteTooBig, noteSlow, clearDead as clearDeadLanes, clearCool as clearCoolLanes, coolFor, setBias, isDead, isCooling } from "./router.js";
 import { makeGuard, REWRITE_AT, allowRetry, PROOF_TASK } from "./guard.js";
@@ -422,8 +422,8 @@ const is2x = (model) => /gemini-2\./.test(model);
 
 function ladderFor(model, spec) {
   // Gemini 2.5 Pro cannot switch thinking off (minimum 128): asking for 0 would waste a 400 round trip
-  if (is2x(model)) return [{ thinkingBudget: /pro/.test(model) ? Math.max(128, spec.budget) : spec.budget }, null];
-  /* Gemini 3+: thinkingLevel ONLY (never a token budget); "minimal" is clamped for the models that do not accept it */
+  if (is2x(model)) return [{ thinkingBudget: clampBudget(spec.budget) }, null];          // v3.84.2: never 0 / a tiny budget
+  /* Gemini 3+: thinkingLevel ONLY (never a token budget); "minimal" / "low" are raised to "medium" (models.js clampLevel) */
   return [...new Set(spec.levels.map((l) => clampLevel(model, l)))].map((l) => ({ thinkingLevel: l })).concat([null]);
 }
 
@@ -461,7 +461,7 @@ function genConfig(model, think, maxOut, task, logprobs) {
   if (think) {
     const t = { ...think };
     // thought summaries stream while the model thinks → proof of life (never shown to the student)
-    if (t.thinkingBudget !== 0 && t.thinkingLevel !== "minimal") t.includeThoughts = true;
+    t.includeThoughts = true;
     g.thinkingConfig = t;
   }
   return g;
@@ -868,7 +868,7 @@ async function proofread(text, args) {
         const sys = i === 0 ? system : PROOF_SYSTEM;
         return runTaskInner({
           apiKey: args.apiKey, task: "words:proof", signal: ctl.signal, models, system: sys, noSearchSystem: sys, search: grounded && i === 0, parts: [{ text: c }],
-          spec: { levels: ["minimal", "low"], budget: 0 }, maxOut: 700, hedgeMs: 3500, firstMs: 3500, idleMs: 3000,
+          spec: { levels: ["medium"], budget: 1024 }, maxOut: 700, hedgeMs: 3500, firstMs: 3500, idleMs: 3000,
         }, { task: "words:proof", t0: Date.now(), slept: 0, attempts: [], hedges: 0 })
           .then((r) => ({ fixes: parseProof(r && r.text), verdicts: i === 0 ? parseVerdicts(r && r.text) : [], links: i === 0 && r && r.grounding ? readSources(r.grounding).links : [] })).catch(() => ({ fixes: [], verdicts: [], links: [] }));
       }));

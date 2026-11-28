@@ -56,8 +56,8 @@ export const TASK_KEYS = {
 };
 
 const SIMPLE_CFG = {
-  ocr: { tier: "fast", levels: ["minimal", "low"], budget: 0, maxOut: 4000, firstMs: 40000, idleMs: 30000 },
-  words: { tier: "fast", levels: ["low", "minimal"], budget: 1024, maxOut: 12000, firstMs: 45000, idleMs: 30000 },   // 1024: the model has to check every word's CEFR level, a few more thinking tokens make that check honest
+  ocr: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 4000, firstMs: 40000, idleMs: 30000 },
+  words: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 12000, firstMs: 45000, idleMs: 30000 },   // 1024: the model has to check every word's CEFR level, a few more thinking tokens make that check honest
 };
 
 const has = (ids, id) => Array.isArray(ids) && ids.includes(id);
@@ -921,8 +921,8 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
     const since = () => performance.now() - t0;
     const deepMode = mode.id === "deep";
     const srcText = mergeOriginalSourceText(ocrText, sample());
-    let route = levelFor(`${srcText}\n${extra || ""}`, { deepMode });            // "low", or "high" for a calculation (deep mode: at least "medium")
-    /* an image whose text could not be read: the local detector has nothing to look at, so a calculation could slip through at "low": think as hard as needed instead */
+    let route = levelFor(`${srcText}\n${extra || ""}`, { deepMode });            // "medium", or "high" for a calculation / select-all / multi-condition item (deep mode: always "high")
+    /* an image whose text could not be read: the local detector has nothing to look at, so a calculation could slip through at "medium": think as hard as needed instead */
     if (questionNeedsTranscript && !srcText.trim()) route = { deep: true, level: "high", reasons: ["source text unavailable"] };
     /* depth by difficulty: an easy item gets a short lesson, a hard one the full lesson; the mode's own cap stays the ceiling */
     const rating = rateQuestion(`${srcText}\n${extra || ""}`, { deepMode });
@@ -957,7 +957,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
         /* the deterministic check found a contradiction: ONE request to the stronger model (never more) */
         escalated = true;
         try {
-          const again = clean(await call(planFor({ deep: true, level: "medium" }).slice(0, 1)));
+          const again = clean(await call(planFor({ deep: true, level: "high" }).slice(0, 1)));
           requests += again.requests;
           const pc2 = postCheck(again.out, { stem: srcText, language: { ...again.lang, rewrite: false } });
           if (!pc2.escalate) { res = again; pc = pc2; } else review = true;
@@ -965,7 +965,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
       } else if (pc.escalate && !langOnly(pc)) review = true;
       if (over || sig.aborted) return;
       over = true;
-      const { explanation, tricks } = composeLesson(pc.out, headingsFor(chips), { tier });
+      const { explanation, tricks } = composeLesson(pc.out, headingsFor(chips), { tier, stem: srcText });
       const brief = makeBrief(pc.out);
       takeBrief({ text: brief });                                                     // the same assessment / banner the old solve stage produced
       if (review && assess) { assess.concerns = [...(assess.concerns || []), reviewConcern]; assess.flags = [...(assess.flags || []), { code: reviewConcern.code, msg: reviewConcern.en }]; }

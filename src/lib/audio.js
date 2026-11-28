@@ -188,7 +188,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     const models = orderForTask(apiKey, "audio", [...new Set([...(lists.fast || []), ...(lists.pro || [])])]);
     const r = await d.run({
       apiKey, task: "audio", models, system: AUDIO_SYSTEM, parts,
-      spec: { levels: ["minimal", "low"], budget: 0 }, maxOut: 60000,
+      spec: { levels: ["medium"], budget: 1024 }, maxOut: 60000,
       firstMs: Math.round(Math.min(300000, 60000 + secs * 100)), idleMs: 90000,
       noHedge: true, signal,
       onText: (full) => onStatus(`بيفرّغ الصوت… (${String(full || "").length} حرف)`),

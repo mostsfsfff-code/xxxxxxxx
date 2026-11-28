@@ -5,6 +5,8 @@
                       A bad rendering is repaired in code; a contradiction asks for ONE escalation (analysis.js) or shows the «راجع» badge. */
 
 import { fixBadForms, hasBadForm } from "./nursing-dict.js";
+import { stripLangTag } from "./text.js";
+import { STD_ACR } from "./accuracy.js";
 
 const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 export const normDigits = (s) => String(s || "").replace(/[٠-٩]/g, (d) => AR_DIGITS.indexOf(d)).replace(/٫/g, ".").replace(/٬/g, "").replace(/(\d),(?=\d{3}(?!\d))/g, "$1");   // 25,000 → 25000
@@ -42,7 +44,7 @@ export function markOptions(optionsText, letters) {
 
 /* a part written by the model: no code fences, no heading line of its own (the app adds the headings), no template leftovers */
 export function cleanField(s) {
-  return stripTemplateMarks(String(s == null ? "" : s)).replace(/\r/g, "").replace(/```[a-z]*\n?|```/gi, "").split("\n").filter((l) => !/^\s*#{1,4}\s/.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return stripLangTag(stripTemplateMarks(String(s == null ? "" : s))).replace(/\r/g, "").replace(/```[a-z]*\n?|```/gi, "").split("\n").filter((l) => !/^\s*#{1,4}\s/.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export const LETTERS_RE = /^[A-H](?:\s*[,،&/]\s*[A-H]|\s+and\s+[A-H])*$/i;
@@ -69,19 +71,35 @@ export const numberLines = (t) => String(t || "").split("\n").map((l) => l.repla
 /* the memorization part is kept ONLY when it holds a real mnemonic / acronym (or the item is not easy), is short, and is not just the answer again */
 const ACRONYM = /(?:\b[A-Z]{3,}\b|\b(?:[A-Z]\s*[-–=]\s*){2,}[A-Z]\b|mnemonic)/;
 const wordSet = (t) => new Set((String(t || "").toLowerCase().match(/[a-z]{3,}/g) || []));
-export function gateMemo(out, tier = "medium") {
+/* an acronym of 3-7 capital letters that is neither a standard published mnemonic / abbreviation nor written in the question itself was INVENTED by the model
+   (v3.84.1 on a phone: «MAB — Methylene And Benzocaine», built from the two drugs of one question). */
+const CAPS = /\b[A-Z]{3,7}\b/g;
+export function inventedAcronyms(text, stem = "") {
+  const known = new Set(String(stem || "").match(CAPS) || []);
+  return [...new Set(String(text || "").replace(/\*\*/g, "").match(CAPS) || [])].filter((a) => !STD_ACR.has(a) && !known.has(a) && !/^(?:ICU|IV|NPO|ECG|EKG|BUN|WBC|RBC|INR|PTT|ABG|MRI|COPD|DKA|SATA|MCQ|NCLEX|FIRST|NOT|EXCEPT|AND|THE|PRN|STAT|HIV|AIDS|DVT|CPR|AED|BMI|GFR|PCA)$/.test(a));
+}
+/* a memory-aid line the model put in the tricks («💡 …», «mnemonic: …», «حيلة حفظ: …») */
+const TIP_LINE = /^\s*(?:[-*•]\s*)?(?:\*\*)?\s*(?:💡|🗣️|🧠|حيلة\s+حفظ|نصيحة\s+للحفظ|memory\s+(?:tip|aid)|mnemonic)/i;
+export function gateMemo(out, tier = "medium", { stem = "" } = {}) {
   let memo = cleanField(out.memo);
   if (!memo) return "";
   const lines = memo.split("\n").filter((l) => l.trim());
   if (lines.length > 4) memo = lines.slice(0, 4).join("\n");
+  if (inventedAcronyms(memo, stem).length) return "";                            // an acronym nobody published: never shown, never memorized
   if (tier === "easy" && !ACRONYM.test(memo)) return "";                       // an easy item rarely needs a mnemonic: no filler
   const a = wordSet(memo), b = wordSet(`${out.short_rationale || ""}`);
   if (a.size && b.size) { let common = 0; for (const w of a) if (b.has(w)) common++; if (common / a.size >= 0.7) return ""; }   // it only restates the answer
   return memo;
 }
+/* ONE memory section per lesson: when the memo part is shown, the tricks carry no memory-tip line; when it is not, a tip line survives only if it holds no invented acronym */
+export function gateTricks(tricks, memoShown, { stem = "" } = {}) {
+  const t = cleanField(tricks);
+  if (!t) return "";
+  return t.split("\n").filter((l) => !TIP_LINE.test(l) || (!memoShown && !inventedAcronyms(l, stem).length)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
 
-export function composeLesson(out, H, { tier = "medium" } = {}) {
-  out = { ...out, memo: gateMemo(out, tier) };
+export function composeLesson(out, H, { tier = "medium", stem = "" } = {}) {
+  out = { ...out, memo: gateMemo(out, tier, { stem }) };
   const raw = cleanField(out.answer_letter), letters = answerLetters(raw);
   const optionsText = markOptions(cleanField(out.options), letters);                  // ✅ / ❌ put by code from answer_letter
   const view = { ...out, options: optionsText, steps: numberLines(cleanField(out.steps)) };
@@ -92,7 +110,7 @@ export function composeLesson(out, H, { tier = "medium" } = {}) {
     ? `${H.answer}\n- **${letters.join(", ")})**${reason ? ` ${reason}` : ""}`
     : `${H.answer}\n- **${raw}**${reason ? `\n- ${reason}` : ""}`;
   const explanation = [part(H.ask, "ask"), part(H.decode, "decode"), part(H.basics, "basics"), part(H.steps, "steps"), part(H.options, "options"), answer, part(H.vary, "vary"), part(H.memo, "memo")].filter(Boolean).join("\n\n");
-  return { explanation, tricks: cleanField(out.tricks), options: optionsText };
+  return { explanation, tricks: gateTricks(out.tricks, !!out.memo, { stem }), options: optionsText, memoShown: !!out.memo };
 }
 
 /* ───────── 2 · the brief the trust layer reads ───────── */

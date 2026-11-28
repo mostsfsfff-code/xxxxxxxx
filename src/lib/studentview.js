@@ -37,7 +37,8 @@ export function itemSeverity(it) {
 const SCOPE_AR = "قاعدة بتختلف حسب التخصص أو البلد: راجع اللوائح عندك.";
 
 /* trust payload → what to draw. `quiet` = there is nothing to say to the student at all. */
-export function lessonView(trust) {
+/* v3.84.2: ONE memory section per lesson: when the lesson already shows its own «English to memorize» part, the AI-memory-aid box is not drawn a second time */
+export function lessonView(trust, { memoShown = false } = {}) {
   if (!trust) return { quiet: true, banner: null, fixes: [], warnings: [], notes: [], conflicts: [], cards: [], analogies: [], memoAids: [], audit: null };
   if (trust.clinicalSynthesisBlocked) {
     return { quiet: false, banner: trust.banner || null, fixes: [], warnings: [], notes: [], conflicts: [], cards: [], analogies: [], memoAids: [], audit: trust.stats || null, clinicalSynthesisBlocked: true };
@@ -60,7 +61,7 @@ export function lessonView(trust) {
   return {
     quiet, banner, fixes, warnings, notes, conflicts,
     cards: (trust.cards || []).map((c) => ({ id: c.id, title: c.title, lines: c.lines, note: c.note, notCovered: c.notCovered || [], source: c.source, version: c.version, verified: c.label === "verified" })),
-    analogies: trust.analogies || [], memoAids: trust.memoAids || [],
+    analogies: trust.analogies || [], memoAids: memoShown ? [] : (trust.memoAids || []),
     audit: trust.stats || null,                                           // developers only: the raw counters
   };
 }

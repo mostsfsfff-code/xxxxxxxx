@@ -822,6 +822,7 @@ ENGLISH AND ARABIC (strict, the student reads both on one screen):
 - One language per clause. An Arabic sentence may contain single English terms but never an English clause. Never switch language more than once in a line.
 - Translate the MEANING in short natural Arabic, never word by word; a term once, where it first appears. Use the glossary renderings exactly when a glossary is given. For a term with no well-known Arabic name, or when you are not sure of the standard Arabic term, keep the English term and explain it in one simple Arabic sentence. Never invent an Arabic term.
 - Numbered steps are written "1. text", "2. text": the number, a dot, a space, then the text.
+- NUMBERS ARE DIGITS: every age, percentage, dose, rate, lab value, range and count is written with digits and its unit, even inside an Arabic sentence: 28 (never «ثمانية وعشرون»), 85% (never «خمسة وثمانين في المية»), 100%, 34%, 20 mg. Never spell a number or a percentage in words.
 
 CONTENT AND LENGTH RULES, part by part:
 - answer_letter: the letter of the correct option; for select-all give every correct letter separated by commas; when the item has no lettered options write a short direct answer (at most 12 words). Letters only, no words around them.
@@ -833,8 +834,8 @@ CONTENT AND LENGTH RULES, part by part:
 - steps: ${D.steps}
 - options: ${D.options} Format: **A) option text in English** — the reason in Arabic. Write NO check or cross symbol anywhere in this part: the app marks the options itself. EVERY option; judge each option of a select-all separately. Omit when the item has no options.
 - vary: ${D.vary}
-- memo: ONLY when the item rests on a list, a sequence, a set of criteria or a rule that is hard to remember: ONE short mnemonic or acronym in English (each letter = one item) with a one-line Arabic meaning. When nothing needs memorizing leave memo EMPTY. Never restate the answer here, and never write a mnemonic just to fill the part.
-- tricks: ${D.tricks} Each bullet "**Trap name (English):** the Arabic explanation". Add a final line starting with the light-bulb symbol with a memory tip only when the memo part is empty AND the tip is genuinely useful (in Arabic).
+- memo: leave it EMPTY unless the item itself asks the student to recall a LIST, a SEQUENCE or a set of CRITERIA (steps of a procedure, signs of a syndrome, a classification) AND a standard, widely published mnemonic exists for it (like MONA, SBAR, RACE, FAST, ABCDE, SAMPLE). Then write that ONE mnemonic with a one-line Arabic meaning. NEVER invent an acronym or a made-up abbreviation of your own (an acronym built from the drug names or terms of this one question is an invention: do not write it). A "which drug / which action first / what is the cause" item is NOT a list: memo stays empty. Never restate the answer here.
+- tricks: ${D.tricks} Each bullet "**Trap name:** the Arabic explanation": the trap name is 2 to 5 words, written in English, with no language label of any kind in it and no word «English» between brackets. ONE memory section per reply: do NOT add a memory-tip line to the tricks (the memo part is the only place for a memory aid).
 - type: one of MCQ, SATA, open case, safety, pharmacology, calculation, source-only.
 - keyword: the decisive directive (max 10 words) or NOT APPLICABLE.
 - concepts: 2 to 4 core concepts separated by ";".

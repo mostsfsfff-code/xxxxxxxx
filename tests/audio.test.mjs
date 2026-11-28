@@ -74,7 +74,7 @@ test("ONE request: the recording untouched + a one-line instruction, no thinking
   const a = calls.run[0];
   assert.equal(a.task, "audio");
   assert.equal(a.noHedge, true, "a second model racing the first would pay for the same audio twice");
-  assert.deepEqual(a.spec, { levels: ["minimal", "low"], budget: 0 }, "no thinking tokens");
+  assert.deepEqual(a.spec, { levels: ["medium"], budget: 1024 }, "v3.84.2: never below medium");
   assert.equal(a.models[0], "gemini-3.6-flash", "the strong Flash model first (every later answer stands on this text)");
   assert.ok(a.models.indexOf("gemini-3.5-flash-lite") > 0, "Flash-Lite only as a fallback");
   assert.equal(a.parts.length, 2);

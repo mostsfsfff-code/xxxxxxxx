@@ -737,6 +737,10 @@ export const BAD_FIXES = [
   { bad: "بزرقاء شديدة", fix: "بازرقاق شديد (Cyanosis)" },
   { bad: "التأكسد النبضي", fix: "التأكسج النبضي (Pulse oximetry)" },
   { bad: "التأكسد المشترك", fix: "Co-oximetry" },
+  /* v3.84.2 */
+  { bad: "تاريخ مريض", fix: "تاريخ مرضي" },
+  { bad: "أزرقاق", fix: "ازرقاق", re: "[أإ]زرقاق" },                              // strict: the correct «ازرقاق» must NOT match (no loose ا/أ here)
+  { bad: "جهاز تحليل الدم المؤكسد", fix: "Co-oximetry" },
 ];
 const looseAr = (phrase) => String(phrase).trim().split(/\s+/).map((w) => esc(w).replace(/[اأإآ]/g, "[اأإآ]").replace(/[يى]/g, "[يى]")).join("\\s+");
 const AR_B = "\\u0621-\\u064A";

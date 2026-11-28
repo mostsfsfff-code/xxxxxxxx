@@ -118,16 +118,16 @@ export const MODES = {
     /* v3.36 · the solve writes a TINY brief: it never needs 120 s of silence. A request stuck in Google's queue for two minutes was the single biggest piece of the
        waiting (every other part of the lesson stood and waited for it). 30 s of silence = give up on that lane and fail over (a healthy request streams a thought
        summary within seconds); `SOLVE_BOX` below is the second safety net. */
-    solve: { tier: "fast", levels: ["medium", "low"], budget: 4096, maxOut: 10000, idleMs: 30000, firstMs: 30000 },
-    write: { tier: "fast", levels: ["minimal", "low"], budget: 0, maxOut: 16000, idleMs: 60000, firstMs: 90000, words: { a: 680, b: 980 } },
+    solve: { tier: "fast", levels: ["medium"], budget: 4096, maxOut: 10000, idleMs: 30000, firstMs: 30000 },
+    write: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 16000, idleMs: 60000, firstMs: 90000, words: { a: 680, b: 980 } },
     /* part A needs no answer, so it starts at second 0 and runs while the answer is still being solved → it can afford to THINK */
-    writeA: { tier: "fast", levels: ["low", "minimal"], budget: 1024, maxOut: 20000, idleMs: 60000, firstMs: 100000 },
+    writeA: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 20000, idleMs: 60000, firstMs: 100000 },
   },
   deep: {
     id: "deep", label: "أقوى تحليل", sub: "توكنز ووقت أكتر", icon: "target",
     solve: { tier: "pro", levels: ["high"], budget: 16384, maxOut: 40000, idleMs: 150000, firstMs: 240000 },
-    write: { tier: "fast", levels: ["low", "minimal"], budget: 1024, maxOut: 24000, idleMs: 90000, firstMs: 120000, words: { a: 850, b: 1300 } },
-    writeA: { tier: "fast", levels: ["medium", "low"], budget: 2048, maxOut: 24000, idleMs: 90000, firstMs: 140000 },
+    write: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 24000, idleMs: 90000, firstMs: 120000, words: { a: 850, b: 1300 } },
+    writeA: { tier: "fast", levels: ["medium"], budget: 2048, maxOut: 24000, idleMs: 90000, firstMs: 140000 },
   },
 };
 
@@ -146,9 +146,9 @@ export const CONTRACT = {
   enabled: true,
   version: "3.69.0",
   wordsBudget: 3800,        // soft total for the whole answer; split over the items by weight
-  once: { tier: "auto", levels: ["medium", "low"], budget: 8192, maxOut: 48000, idleMs: 150000, firstMs: 240000, avoidWeak: true },
+  once: { tier: "auto", levels: ["medium"], budget: 8192, maxOut: 48000, idleMs: 150000, firstMs: 240000, avoidWeak: true },
   onceExpertPaid: { levels: ["high", "medium"], budget: 16384 },   // only when the case scores "expert" AND the key is not small
-  repair: { tier: "auto", levels: ["low", "minimal"], budget: 2048, maxOut: 24000, idleMs: 120000, firstMs: 180000, avoidWeak: true },
+  repair: { tier: "auto", levels: ["medium"], budget: 2048, maxOut: 24000, idleMs: 120000, firstMs: 180000, avoidWeak: true },
   repairOnce: true,
   repairMaxItems: 10,       // more defective items than this = the model is not following the contract: report, do not pay for a second full answer
   cache: true,

@@ -681,7 +681,7 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
                 {qNote && <small style={{ width: "100%", marginInlineStart: 0, direction: "rtl", textAlign: "start", opacity: .85 }}>⏳ {qNote}</small>}
               </div>
             )}
-            <TrustPanel trust={trust} />
+            <TrustPanel trust={trust} memoShown={/🗣️/.test(String((result && result.explanation) || ""))} />
             {sections.filter((x) => x.key !== "new_words" || wordsOn || has("new_words")).map((s) => {
               const task = TASK_OF[s.key];
               return (

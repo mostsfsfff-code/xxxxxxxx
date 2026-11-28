@@ -62,7 +62,7 @@ const reply = (over = {}) => ({
 });
 
 /* ───────── 1 · adaptive thinking level ───────── */
-test("adaptive thinking: a clinical calculation gets high for that question only; everything else stays low", () => {
+test("adaptive thinking: a clinical calculation gets high for that question only; everything else is medium (never low)", () => {
   const calc = [
     "A client has burns over 40% TBSA and weighs 70 kg. Using the Parkland formula, how many mL should be infused in the first 8 hours?",
     "Dopamine 5 mcg/kg/min is ordered for a client who weighs 176 lb. The bag has 400 mg in 250 mL. At what rate in mL/hr should the nurse set the pump?",
@@ -74,17 +74,17 @@ test("adaptive thinking: a clinical calculation gets high for that question only
   for (const q of calc) assert.equal(needsDeepThinking(q).level, "high", q);
   const plain = [STEM, "A client with potassium 3.1 mEq/L and ECG changes. Which action should the nurse take first?", "Which statement by the client shows teaching about warfarin was effective?",
     "A nurse cares for a client who weighs 70 kg after surgery. Which finding requires immediate action?", "The nurse reviews Na 128 mEq/L and K 5.2 mEq/L. Which client is the priority?", ""];
-  for (const q of plain) assert.equal(needsDeepThinking(q).level, "low", q);
-  assert.deepEqual(levelFor(STEM, { deepMode: true }).level, "medium", "«أقوى تحليل» is at least medium");
+  for (const q of plain) assert.equal(needsDeepThinking(q).level, "medium", q);
+  assert.deepEqual(levelFor(STEM, { deepMode: true }).level, "high", "«أقوى تحليل» always thinks at high");
   assert.equal(levelFor(calc[0], { deepMode: true }).level, "high");
-  assert.equal(levelFor(STEM).level, "low");
+  assert.equal(levelFor(STEM).level, "medium");
 });
 
 /* ───────── 2 · forbidden parameters, fixed model names ───────── */
 test("the request body: only thinkingLevel, includeThoughts off, 16384 tokens, a flat schema with answer_letter first, nothing deprecated", () => {
   const b = OC.buildBody({ model: M.MODELS.primary, level: "low", system: "s", parts: [{ text: "q" }] });
   assert.equal(b.generationConfig.maxOutputTokens, 16384);
-  assert.deepEqual(b.generationConfig.thinkingConfig, { thinkingLevel: "low", includeThoughts: false });
+  assert.deepEqual(b.generationConfig.thinkingConfig, { thinkingLevel: "medium", includeThoughts: false }, "v3.84.2: a requested low is raised to medium");
   assert.equal(b.generationConfig.responseMimeType, "application/json");
   const sc = b.generationConfig.responseSchema;
   assert.equal(sc.propertyOrdering[0], "answer_letter"); assert.equal(sc.propertyOrdering[1], "short_rationale");
@@ -94,7 +94,7 @@ test("the request body: only thinkingLevel, includeThoughts off, 16384 tokens, a
   assert.notEqual(b.contents.at(-1).role, "model");
 });
 
-test("the linter refuses every forbidden thing; minimal is clamped to low for gemini-3.8-flash", () => {
+test("the linter refuses every forbidden thing; minimal and low are raised to medium (v3.84.2)", () => {
   const mk = () => OC.buildBody({ model: M.MODELS.primary, level: "low", system: "s", parts: [{ text: "q" }] });
   const bad = (f, model = M.MODELS.primary) => { const b = mk(); f(b); assert.throws(() => OC.lintBody(model, b), /lint/); };
   bad((b) => { b.generationConfig.temperature = 0; }); bad((b) => { b.generationConfig.topP = 1; }); bad((b) => { b.generationConfig.topK = 1; });
@@ -102,9 +102,10 @@ test("the linter refuses every forbidden thing; minimal is clamped to low for ge
   bad((b) => { b.generationConfig.thinkingConfig.thinkingBudget = 0; }); bad((b) => { b.generationConfig.responseLogprobs = true; });
   bad((b) => { b.contents.push({ role: "model", parts: [{ text: "{" }] }); }); bad((b) => { b.generationConfig.thinkingConfig.includeThoughts = true; });
   bad((b) => { b.generationConfig.maxOutputTokens = 1000; }); bad((b) => { b.generationConfig.thinkingConfig.thinkingLevel = "minimal"; }, "gemini-3.8-flash");
+  bad((b) => { b.generationConfig.thinkingConfig.thinkingLevel = "low"; });
   const e = OC.buildBody({ model: "gemini-3.8-flash", level: "minimal", system: "s", parts: [{ text: "q" }] });
-  assert.equal(e.generationConfig.thinkingConfig.thinkingLevel, "low");
-  assert.equal(OC.buildBody({ model: M.MODELS.primary, level: "minimal", system: "s", parts: [{ text: "q" }] }).generationConfig.thinkingConfig.thinkingLevel, "minimal");
+  assert.equal(e.generationConfig.thinkingConfig.thinkingLevel, "medium");
+  assert.equal(OC.buildBody({ model: M.MODELS.primary, level: "minimal", system: "s", parts: [{ text: "q" }] }).generationConfig.thinkingConfig.thinkingLevel, "medium");
 });
 
 test("no -latest anywhere: fixed defaults, banned names refused at the door, retired / redirected names refused", async () => {
@@ -184,7 +185,7 @@ test("429 / 503 / network / silence → the next candidate at once, no sleep; th
   const saved = { ...M.FIRST_BYTE_MS };
   try {
     for (const [name, primary] of [["429", { status: 429, msg: "per minute limit" }], ["503", { status: 503, msg: "overloaded" }], ["silence", { hang: true }]]) {
-      M.FIRST_BYTE_MS.low = 350;
+      M.FIRST_BYTE_MS.medium = 350;
       const key = fresh();
       behaviour["gemini-3.5-flash-lite"] = () => primary;
       behaviour["gemini-3.1-flash-lite"] = () => ({ reply: reply() });
@@ -199,8 +200,8 @@ test("429 / 503 / network / silence → the next candidate at once, no sleep; th
   } finally { Object.assign(M.FIRST_BYTE_MS, saved); }
 });
 
-test("the first-byte limits are tiered by thinking level (low 11.7 s · medium 20.8 s · high 32.5 s)", () => {
-  assert.deepEqual(M.FIRST_BYTE_MS, { minimal: 11700, low: 11700, medium: 20800, high: 32500 });
+test("the first-byte limits are tiered by thinking level (medium 20.8 s · high 32.5 s; no low / minimal any more)", () => {
+  assert.deepEqual(M.FIRST_BYTE_MS, { medium: 20800, high: 32500 });
   assert.equal(M.firstByteMs("high"), 32500); assert.equal(M.firstByteMs("medium"), 20800);
 });
 
@@ -311,7 +312,7 @@ test("createAnalysis (default path): ONE reason request, the preliminary answer 
     behaviour["gemini-3.5-flash-lite"] = (body) => (body.generationConfig.responseSchema ? { reply: reply(), cut: 31, gap: 3 } : { reply: JSON.stringify({ words: [] }) });
     const out = await analyse({ key });
     assert.equal(reasonCalls().length, 1, "exactly ONE request for the whole question analysis");
-    assert.equal(reasonCalls()[0].body.generationConfig.thinkingConfig.thinkingLevel, "low", "a non-calculation question is answered at low");
+    assert.equal(reasonCalls()[0].body.generationConfig.thinkingConfig.thinkingLevel, "medium", "a non-calculation question is answered at medium (the floor)");
     assert.equal(reasonCalls()[0].model, "gemini-3.5-flash-lite");
     assert.ok(out.drafts.length >= 1 && out.drafts[0].letter === "B" && out.drafts.at(-1).rationale.startsWith("An aPTT of 96 s"), "the letter and its reason were shown as preliminary");
     assert.equal(out.drafts[0].atReasonText, null, "…before any lesson text existed");
@@ -337,7 +338,7 @@ test("createAnalysis: a calculation question is answered at HIGH; «أقوى ت�
     key = fresh();
     behaviour["gemini-3.6-flash"] = () => ({ reply: reply() }); behaviour["gemini-3.5-flash-lite"] = (body) => (body.generationConfig.responseSchema ? { reply: reply() } : { reply: "{}" });
     await analyse({ key, modeId: "deep" });
-    assert.deepEqual(reasonCalls().map((l) => [l.model, l.body.generationConfig.thinkingConfig.thinkingLevel]), [["gemini-3.6-flash", "medium"]], "one request, on the stronger model");
+    assert.deepEqual(reasonCalls().map((l) => [l.model, l.body.generationConfig.thinkingConfig.thinkingLevel]), [["gemini-3.6-flash", "high"]], "one request, on the stronger model, at high");
   } finally { C.FLAGS.oneCall = false; }
 });
 

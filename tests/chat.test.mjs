@@ -92,10 +92,10 @@ test("file cache: an upload is remembered and not repeated (chat turns, restarts
   assert.deepEqual(store.load(), {});
 });
 
-test("askChat end-to-end: a short question = ONE request with low thinking; a big one = plan + parallel sections", async () => {
+test("askChat end-to-end: a short question = ONE request at the medium floor; a big one = plan + parallel sections", async () => {
   const { askChat, thinkFor } = await import("../src/lib/chat.js");
-  assert.deepEqual(thinkFor("what does NPO mean?").levels, ["low", "minimal"]);
-  assert.deepEqual(thinkFor("أنا معترض على الإجابة").levels, ["medium", "low"]);
+  assert.deepEqual(thinkFor("what does NPO mean?").levels, ["medium"]);
+  assert.deepEqual(thinkFor("أنا معترض على الإجابة").levels, ["medium"]);
 
   reset(); R.__resetRouter(); window.localStorage.clear(); setExtKeys({}); setEnginePrefs({ mode: "auto", slice: true });
   const key = "AIzaCHATKEY00001";
@@ -104,7 +104,7 @@ test("askChat end-to-end: a short question = ONE request with low thinking; a bi
   await askChat({ apiKey: key, history: history("what does NPO mean?"), ctx, onText() {} });
   const calls1 = log.filter((l) => l.lane !== "list");
   assert.equal(calls1.length, 1);
-  assert.equal(calls1[0].body.generationConfig.thinkingConfig.thinkingLevel, "minimal", "v3.35: an easy question: almost no thinking …");
+  assert.equal(calls1[0].body.generationConfig.thinkingConfig.thinkingLevel, "medium", "v3.84.2: even an easy question never thinks below medium …");
   assert.ok(/lite/.test(calls1[0].lane), "… on the weakest model: " + calls1[0].lane);
   reset(); R.__resetRouter();
   await askChat({ apiKey: key, history: history("why is the answer B?"), ctx, onText() {} });

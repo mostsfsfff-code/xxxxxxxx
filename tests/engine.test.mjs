@@ -143,7 +143,7 @@ test("speed mode, chat: the fast lane goes FIRST and Google is not touched", asy
   assert.equal(r.provider, "groq");
   assert.deepEqual(lanesUsed(), ["groq:openai/gpt-oss-120b"]);
   const body = log.find((l) => l.lane.startsWith("groq")).body;
-  assert.equal(body.reasoning_effort, "low");
+  assert.equal(body.reasoning_effort, "medium");
   assert.equal(body.messages[0].role, "system");
 });
 

@@ -9,11 +9,11 @@ import { lessonView, isDeveloper } from "../lib/studentview.js";
 const ICON = { verified: "✓", grounded: "📄", reference: "🔎", corrected: "⚠", conflict: "⚠", outdated: "⚠", scope: "⚠", uncertain: "⚠", unverified: "؟" };
 const WORD = { verified: "متحقق منه", grounded: "من مصدرك", reference: "مرجع (المصدر لسه بيتراجع)", corrected: "اتصحّح", conflict: "تعارض مع المصدر أو المرجع", outdated: "ممكن يكون قديم", scope: "قاعدة لتخصص/بلد تاني", uncertain: "مش مؤكد", unverified: "مش متحقق منه" };
 
-export default function TrustPanel({ trust, onSecondOpinion, second }) {
+export default function TrustPanel({ trust, onSecondOpinion, second, memoShown = false }) {
   const [open, setOpen] = useState(false);
   const [sent, setSent] = useState({});
   if (!trust) return null;
-  const v = lessonView(trust);
+  const v = lessonView(trust, { memoShown });
   const dev = isDeveloper();
   const { assess, stats, items = [], patches = [] } = trust;
   const blocked = !!trust.clinicalSynthesisBlocked;

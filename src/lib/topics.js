@@ -172,7 +172,7 @@ function parseJson(raw) {
 }
 
 const CHUNK = 50;
-const ORG_CFG = { levels: ["minimal", "low"], budget: 0, maxOut: 8000, hedgeMs: 6000, firstMs: 60000, idleMs: 40000 };
+const ORG_CFG = { levels: ["medium"], budget: 1024, maxOut: 8000, hedgeMs: 6000, firstMs: 60000, idleMs: 40000 };
 
 /* organise `todo` (items without a topic) against the topics in `state`. `apply(ops)` is called after every request.
    v3.25: questions and lessons are organised SEPARATELY (one request series per kind), each against the topics of its own kind only. */
@@ -240,7 +240,7 @@ ${cap(String(q.explanation || ""), 1700)}${q.tricks ? `\nTRAPS:\n${cap(String(q.
   return runTask({
     apiKey, models, task: "lesson:topic", system: OVERVIEW_SYSTEM + ARABIC_RULE,
     parts: [{ text: `TOPIC: ${topic.name}\n${topic.summary ? `(${topic.summary})\n` : ""}\nITEMS:\n${body}\n\nWrite the overview now.` }],
-    spec: { levels: ["low", "minimal"], budget: 1024 }, maxOut: 12000, hedgeMs: 8000, firstMs: 90000, idleMs: 60000, signal, onText,
+    spec: { levels: ["medium"], budget: 1024 }, maxOut: 12000, hedgeMs: 8000, firstMs: 90000, idleMs: 60000, signal, onText,
   });
 }
 

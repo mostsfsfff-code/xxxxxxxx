@@ -20,6 +20,7 @@ import { kbReady } from "./kb/index.js";
 import { prepareSpecializedPrompt } from "./kb/specialized-prompt.js";
 import { render, indexSource, HIGH_RISK } from "./accuracy.js";
 import { stats as trustStats } from "./trust.js";
+import { needsCalculation } from "./calc-gate.js";
 import { assessSolve, parseBrief, banner as makeBanner, reconcileLesson } from "./solvecheck.js";
 import { auditClinicalCalculations, formatClinicalCalculationAudit, extractClinicalDataBlock, extractLabelledClinicalData, mergeOriginalSourceText, mergeExtractedClinicalData, replaceAuditItemsByMessage, stripPartialClinicalDataBlock, renderClinicalAuditForStudent, renderClinicalCalculationConflictForStudent, blocksClinicalSynthesisForCalculationConflict, buildPreGenerationCalculationHandoff, stripOptionReviewSection, extractCorrectAnswerSection, isBlockingConflict, GENERIC_CALCULATION_CONFLICT_AR, FORMULA_WITHHELD_AR } from "./clinical-calculations.js";
 import { filterTrustForBlockedClinicalSynthesis } from "./studentview.js";
@@ -188,6 +189,8 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
         calcText: brief.calc || "",
         contextText: `${ocrText}\n${briefRaw}\n${cleanExplanation}\n${cleanTricks}`,
         optionText: chosenOptionText,
+        // v3.84.3 · run the calculation audit only when the question asks for a calculation or the reply shows an explicit equation (a quoted dose «X mg over Y min» is not one)
+        requiresCalculation: needsCalculation({ question: mergeOriginalSourceText(ocrText, sample()), type: brief.type, calc: brief.calc, reply: `${stripOptionReviewSection(`${cleanExplanation}\n${cleanTricks}`)}\n${brief.calc || ""}` }),
       });
       const clinicalContextForGate = isPotentialClinicalContext(`${ocrText}\n${sample()}\n${briefRaw}\n${cleanExplanation}\n${cleanTricks}`);
       const calculationSynthesisBlocked = !L && blocksClinicalSynthesisForCalculationConflict(audit, clinicalContextForGate);
@@ -250,8 +253,8 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
       } else if (assess && safetyAudit.triggered) {
         assess.clinicalSafetyAudit = safetyAudit;
       }
-      const run = (t) => {
-        const r = verifyText({ text: t, sourceModel: model, profile: p, part, brief: briefRaw, titles: (history || []).map((h) => h.title) });
+      const run = (t, tricks = false) => {
+        const r = verifyText({ text: t, sourceModel: model, profile: p, part, brief: briefRaw, titles: (history || []).map((h) => h.title), tricks });
         applyCached(r.items);
         for (const v of verdictLog) applyVerdicts(r.items, v.claimList || [], v.verdicts || [], { links: v.links, profile: p });
         r.text = render(r);
@@ -309,7 +312,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
             : "## التحقق من المصادر الخارجية\nتمت محاولة البحث الطبي المباشر، لكن لم تُرجع المحاولة روابط مصادر قابلة للاستخدام. لذلك تظل الادعاءات المتغيرة بمرور الوقت غير متحققة خارجيًا."))
         : "";
       if (sourceSection && !safetyAudit.conflicts.length && !calculationSynthesisBlocked) ex = `${ex}\n\n${sourceSection}`;
-      const rt = cleanTricks && !safetyAudit.conflicts.length && !calculationSynthesisBlocked ? run(cleanTricks) : null;
+      const rt = cleanTricks && !safetyAudit.conflicts.length && !calculationSynthesisBlocked ? run(cleanTricks, true) : null;
       const gaps = [...rx.gaps, ...(rt ? rt.gaps : [])];
       addGaps(p, gaps);
       const all = rt ? [rx, rt] : [rx];

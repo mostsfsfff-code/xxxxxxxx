@@ -23,7 +23,7 @@ export function stemSentences(stem) {
   return out;
 }
 
-export function repairDecode(text, stem) {
+export function repairDecode(text, stem, { translate = null } = {}) {
   const src = String(text || "");
   if (!src || !stem) return src;
   const lines = src.split("\n");
@@ -62,9 +62,12 @@ export function repairDecode(text, stem) {
     const st = new Set(tokens(s));
     const pj = body.findIndex((l, j) => where[j] === i && /\*\*[^*]+\*\*/.test(l) && (() => { const c = tokens(l.match(/\*\*([^*]+)\*\*/)[1]); return c.length && c.every((x) => st.has(x)); })());
     if (pj >= 0) { body[pj] = body[pj].replace(/\*\*[^*]+\*\*/, `**${s.replace(/\*\*/g, "")}**`); continue; }
+    /* v3.84.3 · a raw English sentence with NO Arabic under it is worse than the gap: it is only put back when the caller can supply its Arabic meaning (`translate`) */
+    const ar = typeof translate === "function" ? String(translate(s) || "").trim() : "";
+    if (!/[\u0621-\u064A]/.test(ar)) continue;
     let at = body.length;
     for (let j = 0; j < body.length; j++) if (where[j] >= i) { at = j; break; }
-    ins.push([at, `- **${s.replace(/\*\*/g, "")}**`]);
+    ins.push([at, `- **${s.replace(/\*\*/g, "")}** — ${ar}`]);
   }
   const outBody = [];
   for (let j = 0; j <= body.length; j++) {

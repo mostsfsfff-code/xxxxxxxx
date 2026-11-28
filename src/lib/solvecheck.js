@@ -12,6 +12,7 @@ import { CAL, DEFAULT_THRESHOLDS } from "./calibration.js";
 import { rangeInfo, rangeContradiction, patientOf, describeRange } from "./kb/ranges.js";
 import { auditClinicalCalculations, maskOptionsWhenCalculationConflicts, isBlockingConflict, GENERIC_CALCULATION_CONFLICT_AR, FORMULA_WITHHELD_AR } from "./clinical-calculations.js";
 import { evalExpr } from "./arith.js";
+import { needsCalculation } from "./calc-gate.js";
 
 export const TIERS = ["LOW", "MEDIUM", "HIGH"];
 const tierMin = (a, b) => TIERS[Math.min(TIERS.indexOf(a), TIERS.indexOf(b))];
@@ -300,7 +301,10 @@ export function assessSolve({ raw, logprobs, stem = "", profile, kbFlags = [], s
   const yes = usableOptions.find((o) => o.mark === "yes");
   // A numerical CALC result may only be compared with a selected answer when the
   // original source contains real answer options. Open cases have no "✅ option".
-  const calc = b.calc ? checkCalc(b.calc, { yesWhy: sourceOptions && fmt !== "open" && yes ? yes.why : "" }) : null;
+  // v3.84.3 · the calculation checker runs only for an item that really involves a calculation (the question asks for one, or the reply shows an explicit equation):
+  // a standard dose quoted as a fact («X mg over Y minutes») is not a calculation and must never raise «راجع الإجابة دي كويس».
+  const calcNeeded = needsCalculation({ question: `${finalQuestionDirective(stem)}\n${stem}`, type: b.type, calc: b.calc, reply: [b.answerRaw, ...usableOptions.map((o) => o.why)].join("\n") });
+  const calc = b.calc && calcNeeded ? checkCalc(b.calc, { yesWhy: sourceOptions && fmt !== "open" && yes ? yes.why : "" }) : null;
   if (calc && !calc.ok) flags.push({ code: "calc", msg: calc.steps.filter((s) => !s.ok).map((s) => s.why).join("; ") });
   const clinicalCalculationAudit = auditClinicalCalculations({
     dataText: b.data,
@@ -314,6 +318,7 @@ export function assessSolve({ raw, logprobs, stem = "", profile, kbFlags = [], s
     calcText: b.calc || "",
     contextText: `${stem} ${b.type} ${b.keyword} ${b.concepts}`,
     optionText: yes ? `${yes.letter}) ${yes.why}` : "",
+    requiresCalculation: calcNeeded,
   });
   for (const c of clinicalCalculationAudit.conflicts) {
     if (!isBlockingConflict(c)) {   // v3.67: one formula withheld ≠ a failed answer: a concern for that formula only (no flag, no LOW tier)

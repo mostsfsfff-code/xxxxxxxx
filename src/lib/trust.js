@@ -42,13 +42,13 @@ function protectOptions(res, patches, gaps) {
 
 /* `sourceModel` (lib/provenance.js) is the ONE way a source reaches this pass, whatever it was: typed text, Word, audio, a PDF's text layer, an OCR transcript.
    `source` (a plain string) is still accepted and wrapped the same way. */
-export function verifyText({ text, source = "", sourceModel = null, profile, part = "A", titles, patient, now = Date.now(), brief = "" } = {}) {
+export function verifyText({ text, source = "", sourceModel = null, profile, part = "A", titles, patient, now = Date.now(), brief = "", tricks = false } = {}) {
   const model = sourceModel || buildSourceModel({ items: source && source.trim() ? [{ t: "text", name: "source", text: source }] : [] });
   const clean = model.text;
   const idxText = part === "B" ? clean + "\n" + (brief || "") : clean;
-  text = repairDecode(text, clean);                      // v3.82: stem sentences the model dropped from "decode the English" are put back verbatim (a question's whole answer runs as Part B, so no part check)
+  text = tricks ? text : repairDecode(text, clean);                      // v3.82: stem sentences the model dropped from "decode the English" are put back verbatim (a question's whole answer runs as Part B, so no part check)
   const res = analyze(text, { index: idxText.trim() ? indexSource(idxText) : null, part, titles, known: (s) => knownToKb(s, profile), locate: model.segments.length ? (s) => locate(model, s) : null });
-  const checked = checkItems(res.items, { profile, now, patient, ground: part === "A" ? (c) => groundSentence(model, c) : null });
+  const checked = checkItems(res.items, { profile, now, patient, ground: part === "A" ? (c) => groundSentence(model, c) : null, noRangePatch: !!tricks });
   const gaps = checked.gaps;
   let { patches } = protectOptions(res, checked.patches, gaps);
   /* the SOURCE itself against the KB, for every source type and both parts: "source says X, reference says Y" (the source is never silently rewritten) */

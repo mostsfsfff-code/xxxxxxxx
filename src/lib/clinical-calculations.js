@@ -656,7 +656,11 @@ export function extractCorrectAnswerSection(text = "") {
   return (next ? t.slice(start, start + next.index) : t.slice(start)).trim();
 }
 
-export function auditClinicalCalculations({ dataText = "", secondaryDataText = "", authorityDataText = "", modelDataText = "", sourceText = "", requireAuthorityInputs = false, narrative = "", answerText = "", calcText = "", contextText = "", optionText = "" } = {}) {
+/* v3.84.3 · `requiresCalculation === false` (the question asks for no calculation and the reply has no explicit equation: see calc-gate.js) → the audit does not run at all.
+   undefined keeps the old behaviour for every caller that has not decided yet. */
+const NO_CALCULATION_AUDIT = () => ({ domains: {}, results: [], missingInputs: [], notes: [], conflicts: [], inputCount: 0, sourceVerification: { required: false, method: "not run: no calculation involved", authorityFieldsAvailable: 0, modelFieldsAvailable: 0, missingSourceFields: [], missingModelFields: [] }, triggered: false, status: "no-structured-inputs", skipped: true });
+export function auditClinicalCalculations({ dataText = "", secondaryDataText = "", authorityDataText = "", modelDataText = "", sourceText = "", requireAuthorityInputs = false, narrative = "", answerText = "", calcText = "", contextText = "", optionText = "", requiresCalculation } = {}) {
+  if (requiresCalculation === false) return NO_CALCULATION_AUDIT();
   const generatedText = [narrative, answerText, calcText, optionText].filter(Boolean).join("\n");
   const combined = [contextText, generatedText].filter(Boolean).join("\n");
   const sourceTexts = [dataText, ...(Array.isArray(secondaryDataText) ? secondaryDataText : [secondaryDataText]), authorityDataText].filter((x) => String(x || "").trim());

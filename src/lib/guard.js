@@ -69,6 +69,9 @@ const isLeakLine = (line, idx) => {
   return hit.filter(Boolean).length / ws.length >= 0.5;
 };
 
+/* v3.84.3 · the template's own field names («Question type and goal», «Exam topic category») copied in front of the content: the label goes, the content stays */
+const TEMPLATE_LABEL = /^(\s*(?:[-*•]\s*)?)(?:\*\*)?\s*(?:question\s+type(?:\s+(?:and|&)\s+goal)?|exam\s+topic\s+category)\s*(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*/i;
+const TEMPLATE_LABEL_ONLY = /^\s*(?:[-*•]\s*)?(?:\*\*)?\s*(?:question\s+type(?:\s+(?:and|&)\s+goal)?|exam\s+topic\s+category)\s*(?:\*\*)?\s*[:：—–-]?\s*(?:\*\*)?\s*$/i;
 const EMPTY_LABEL = /^\s*(?:[💡🧩📌✨]\s*)?\*{0,2}\s*(?:mnemonic|memory tip|memory aid|tip|حيلة حفظ|حيلة)\s*\*{0,2}\s*[:：]\s*\*{0,2}\s*$/iu;
 export function stripLeaks(text, idx, final = true) {
   if (!text || typeof text !== "string") return { text, leaks: 0 };
@@ -82,7 +85,8 @@ export function stripLeaks(text, idx, final = true) {
     const last = i === lines.length - 1;
     if (!final && last && LEAK_START.test(line)) { leaks += 1; return; }          // still being written: do not flash it on the screen
     if (isLeakLine(line, idx)) { leaks += 1; return; }
-    const cleaned = line.replace(LEAK_INLINE, () => { leaks += 1; return ""; });
+    const cleaned = line.replace(LEAK_INLINE, () => { leaks += 1; return ""; }).replace(TEMPLATE_LABEL, "$1");   // cosmetic: the prompt's field names are cut, not counted as a leak
+    if (TEMPLATE_LABEL_ONLY.test(cleaned)) return;
     out.push(cleaned);
   });
   return { text: out.join("\n").replace(/\n{3,}/g, "\n\n"), leaks };
@@ -96,6 +100,44 @@ export const SPELL_FIXES = {
   "يضفع": "يدفع", "يضفعه": "يدفعه", "يضفعها": "يدفعها", "تضفع": "تدفع",       // v3.40: "يدفع الحمض" came out as "يضفع الحمض"
 };
 
+/* v3.84.3 · GENERAL spelling rules (patterns, not a word list) for the mistakes small models make with the HAMZAT AL-WASL and the final hamza.
+   Hamzat al-wasl (written ا, never أ / إ) opens the verbal nouns of the derived forms; a model that sees «أ» at the start of a long word copies it into the masdar:
+     VII  انفعال  (انسداد، انخفاض، انقباض)      X  استفعال (استخدام، استقرار)      VIII افتعال (ارتفاع، اضطراب، ازدحام، انتظار)      IX  افعلال (ازرقاق، احمرار، اصفرار)
+   Each shape is matched by its LETTER PATTERN and tied to something a real hamza-word never has, so that أنفاس، أنهار، أستاذ، أستراليا، أسطوانة، إنذار، إمبراطور stay untouched. */
+const L = "[\\u0621-\\u064A]";
+const C = "[\\u0621-\\u0626\\u0628-\\u064A]";                                  // a letter that is not an alif
+const PREFIX = "(?:ال|لل|[وفبلك]ال|[وفبلك])?";
+const SUFFIX = "(?:ة|ات|ان|ين|ون|ي|ية|ه|ها|هم|هما|نا|ك)?$";                       // a masdar may carry a feminine / plural / pronoun ending, nothing else (أستراليا ends in «يا»)
+const WASL_RULES = [
+  new RegExp(`^(${PREFIX})[أإ](ن${C}{2}ا${L})${SUFFIX}`),                           // VII  أنسداد → انسداد   (ن + two letters + ا + letter; أنفاس / أنهار have only ONE letter before the alif)
+  new RegExp(`^(${PREFIX})[أإ](ست${C}{2}ا${L})${SUFFIX}`),                         // X    أستخدام → استخدام (است + two letters + ا + letter; أستاذ / أستراليا do not fit)
+  new RegExp(`^(${PREFIX})[أإ](${C}[تطد](?![وي])${C}ا${L})${SUFFIX}`),             // VIII أرتفاع / أضطراب / أزدحام → ارتفاع … (C + ت/ط/د + C + ا + C; أسطوانة has و there and is excluded)
+  new RegExp(`^(${PREFIX})[أإ](${C}{2}(${C})ا\\3)${SUFFIX}`),                    // IX   أحمرار / أزرقاق / أسوداد → احمرار … (the last radical is doubled around the alif)
+];
+const fixWasl = (w) => {
+  for (const r of WASL_RULES) { const m = r.exec(w); if (m) return `${m[1]}ا${m[2]}${w.slice(m[0].length)}`; }
+  return w;
+};
+
+/* the final hamza after a SILENT letter sits on the line (ء), not on a seat: بطئ → بطء · جزئ → جزء · دفئ → دفء · عبئ → عبء · ملئ → ملء · شيئ → شيء · بطيئ → بطيء · بريئ → بريء
+   – three-letter nouns of the pattern فعل (the few verbs of the pattern فَعِل that really keep ئ: بَرِئ، صَدِئ، ظَمِئ، هَنِئ، خَطِئ، لَجِئ, are the only exceptions)
+   – the adjective pattern فعيل: C C ي ئ (not مهيّئ, which starts with م; three-letter C ي ئ is converted except سيّئ)
+   – «بداء» for «بدء» (the beginning): the alif was inserted by mistake; ب + داء (with a disease) is kept when a disease name follows */
+const KEEP_VERBS = /^(?:برئ|صدئ|ظمئ|هنئ|خطئ|لجئ)$/;
+const DISEASE_NEXT = /^(?:ال)?(?:سكري|ربو|كلب|فيل|ملوك|صرع|نقرس|سل|رقص|ثعلب|مفاصل)/;
+const FINAL_3 = new RegExp(`^(${PREFIX})(${L}{2})ئ$`);
+const FINAL_FAEEL = new RegExp(`^(${PREFIX})(${L})(${L})يئ$`);
+const FINAL_SHAY = new RegExp(`^([وفبلك]?)([^سم])يئ$`);
+const fixFinalHamza = (w, next) => {
+  if (!w.endsWith("ئ") && !/بداء$/.test(w)) return w;
+  let m;
+  if ((m = FINAL_3.exec(w)) && !KEEP_VERBS.test(`${m[2]}ئ`) && m[2] !== "سي") return `${m[1]}${m[2]}ء`;
+  if ((m = FINAL_FAEEL.exec(w)) && m[2] !== "م" && !(m[1] === "" && w.length < 5)) return `${m[1]}${m[2]}${m[3]}يء`;
+  if ((m = FINAL_SHAY.exec(w)) && w.length - m[1].length === 3) return `${m[1]}${m[2]}يء`;
+  if (/^[وف]?بداء$/.test(w) && !DISEASE_NEXT.test(String(next || ""))) return w.replace(/بداء$/, "بدء");
+  return w;
+};
+
 const AR_WORD = /[\u0621-\u064A]+/g;
 const NEVER_DOUBLE = /([اآةىءؤئذظ])\1/g;           // these letters are never written twice in a row in Arabic (أ / إ can: "أأخذ؟")
 const TRIPLE = /([\u0621-\u064A])\1{2,}/g;          // no Arabic letter is written three times in a row
@@ -104,12 +146,14 @@ const TRIPLE = /([\u0621-\u064A])\1{2,}/g;          // no Arabic letter is writt
 export function repairArabic(text) {
   if (!text || typeof text !== "string" || !/[\u0621-\u064A]/.test(text)) return { text, fixes: 0 };
   let fixes = 0;
-  const out = text.replace(AR_WORD, (w) => {
+  const out = text.replace(AR_WORD, (w, off, whole) => {
     let t = SPELL_FIXES[w] || w;
     if (t.length > 1) {
       t = t.replace(TRIPLE, "$1").replace(NEVER_DOUBLE, "$1")
         .replace(/ة(?=[\u0621-\u064A])/g, "ت")        // "ة" only closes a word; inside one it is a "ت" ("مدرسةهم" → "مدرستهم")
         .replace(/ى(?=[\u0621-\u064A])/g, "ي");       // "ى" only closes a word; inside one it is a "ي"
+      t = fixWasl(t);                                  // v3.84.3 · أنسداد → انسداد · أستخدام → استخدام · أرتفاع → ارتفاع · أحمرار → احمرار (general patterns, see above)
+      t = fixFinalHamza(t, (/^\s+([\u0621-\u064A]+)/.exec(whole.slice(off + w.length)) || [])[1]);   // بطئ → بطء · بداء → بدء
     }
     if (t !== w) fixes += 1;
     return t;

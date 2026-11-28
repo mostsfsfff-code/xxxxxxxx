@@ -42,9 +42,14 @@ export function markOptions(optionsText, letters) {
   }).join("\n");
 }
 
+/* v3.84.3 · the prompt's own template words must never reach the screen: «Question type and goal:» / «Exam topic category:» (with or without bold, bullet or dash) are cut, the content after them stays */
+const TEMPLATE_LABEL = /(?:\*\*)?\s*(?:question\s+type(?:\s*(?:and|&|\/|,)\s*(?:the\s+)?(?:goal|what\s+the\s+examiner\s+wants?))?|exam\s+topic(?:\s+category)?|topic\s+category)\s*(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*/gi;
+const TEMPLATE_LABEL_BARE = /^\s*(?:[-*•]\s*)?(?:\*\*)?\s*(?:question\s+type(?:\s+and\s+goal)?|exam\s+topic\s+category)\s*(?:\*\*)?\s*[:：—–-]?\s*(?:\*\*)?\s*$/i;
+export const stripTemplateLabels = (s) => String(s == null ? "" : s).split("\n").filter((l) => !TEMPLATE_LABEL_BARE.test(l)).map((l) => l.replace(TEMPLATE_LABEL, (m, off) => (off === 0 || /^\s*(?:[-*•]\s*)?$/.test(l.slice(0, off)) ? "" : m))).join("\n").replace(/^(\s*-)(?=[^\s-])/gm, "$1 ");
+
 /* a part written by the model: no code fences, no heading line of its own (the app adds the headings), no template leftovers */
 export function cleanField(s) {
-  return stripLangTag(stripTemplateMarks(String(s == null ? "" : s))).replace(/\r/g, "").replace(/```[a-z]*\n?|```/gi, "").split("\n").filter((l) => !/^\s*#{1,4}\s/.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return stripLangTag(stripTemplateMarks(stripTemplateLabels(s))).replace(/\r/g, "").replace(/```[a-z]*\n?|```/gi, "").split("\n").filter((l) => !/^\s*#{1,4}\s/.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export const LETTERS_RE = /^[A-H](?:\s*[,،&/]\s*[A-H]|\s+and\s+[A-H])*$/i;
@@ -98,6 +103,25 @@ export function gateTricks(tricks, memoShown, { stem = "" } = {}) {
   return t.split("\n").filter((l) => !TIP_LINE.test(l) || (!memoShown && !inventedAcronyms(l, stem).length)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/* «EN — AR — EN»: the English sentence must appear ONCE. The Arabic part may already carry it (the writer copied it before or after the Arabic): any copy is cut out, and when the
+   Arabic part IS the English sentence (or the two are the same text) only one is kept. */
+const flat = (x) => String(x || "").replace(/\*\*/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+export function mergeReason(why, ar) {
+  why = String(why || "").trim(); ar = String(ar || "").trim();
+  if (!why || !ar) return why || ar;
+  const fw = flat(why), fa = flat(ar);
+  if (!fw) return ar;
+  if (fa === fw || fa.includes(fw) && !/[\u0621-\u064A]/.test(fa.replace(fw, ""))) return why;       // the "Arabic" part is only the English again
+  if (fw.includes(fa)) return why;
+  let rest = ar;
+  const sentence = why.replace(/[.!?؟\s]+$/, "");
+  if (sentence.length >= 12) {
+    const rx = new RegExp(`\\s*(?:[—–-]\\s*)?${sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}[.!?؟]?`, "gi");
+    rest = ar.replace(rx, " ").replace(/\s*[—–-]\s*$/, "").replace(/^\s*[—–-]\s*/, "").replace(/\s{2,}/g, " ").trim();
+  }
+  return rest ? `${why} — ${rest}` : why;
+}
+
 export function composeLesson(out, H, { tier = "medium", stem = "" } = {}) {
   out = { ...out, memo: gateMemo(out, tier, { stem }) };
   const raw = cleanField(out.answer_letter), letters = answerLetters(raw);
@@ -105,7 +129,7 @@ export function composeLesson(out, H, { tier = "medium", stem = "" } = {}) {
   const view = { ...out, options: optionsText, steps: numberLines(cleanField(out.steps)) };
   const part = (heading, key) => { const t = key === "options" ? optionsText.trim() : cleanField(view[key]); return t ? `${heading}\n${t}` : ""; };
   const why = cleanField(out.short_rationale), ar = cleanField(out.why_ar).replace(/\s*\n\s*/g, " ");
-  const reason = why && ar ? `${why} — ${ar}` : why || ar;                            // English reason — the same reason in Arabic, on ONE line
+  const reason = mergeReason(why, ar);                                               // English reason — the same reason in Arabic, on ONE line (the English is never shown twice)
   const answer = !raw ? "" : letters.length
     ? `${H.answer}\n- **${letters.join(", ")})**${reason ? ` ${reason}` : ""}`
     : `${H.answer}\n- **${raw}**${reason ? `\n- ${reason}` : ""}`;

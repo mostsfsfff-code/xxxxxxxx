@@ -234,8 +234,8 @@ ${LAYOUT}
 
 SECTIONS — exactly these headings, in this order:
 ${H.ask}
-- One bullet: the question type in English (for example **priority**, **safety**, **pharmacology**, **lab values** …) and, in one line, what the examiner wants from the student.
-- One more bullet: the exam topic category this item tests (in English, with a short Arabic gloss).
+- One bullet that starts directly with the item type in English (for example **priority**, **safety**, **pharmacology**, **lab values** …) and then says in one Arabic line what the examiner wants from the student.
+- One more bullet that starts directly with the subject area this item tests (in English, with a short Arabic gloss). Start both bullets with the content itself, no label before it.
 ${H.decode}
 - One bullet per stem sentence with a number, rule, negation or the question: **English chunk** — meaning.
 - One bullet for the decisive keyword (**FIRST**, **BEST**, **EXCEPT**, **NEXT**, **priority**, **further teaching** …) and what it changes.
@@ -360,8 +360,8 @@ TASK FORMAT: use only supplied options; if absent, omit ${H.options} and answer 
 
 EXPLANATION — use these headings only when they fit the actual task:
 ${H.ask}
-- One bullet: the question type in English (for example **priority**, **safety**, **pharmacology**, **lab values** …) and, in one line, what the examiner wants from the student.
-- One more bullet: the exam topic category this item tests (in English, with a short Arabic gloss).
+- One bullet that starts directly with the item type in English (for example **priority**, **safety**, **pharmacology**, **lab values** …) and then says in one Arabic line what the examiner wants from the student.
+- One more bullet that starts directly with the subject area this item tests (in English, with a short Arabic gloss). Start both bullets with the content itself, no label before it.
 ${H.decode}
 - One bullet per stem sentence with a number, rule, negation or the question: **English chunk** — meaning.
 - One bullet for the decisive keyword (**FIRST**, **BEST**, **EXCEPT**, **NEXT**, **priority**, **further teaching** …) and what it changes.
@@ -769,7 +769,7 @@ export const headingsFor = (chipIds) => headings(chipIds || []);
 const ONE_CALL_DEPTH = {
   easy: {
     label: "EASY (one fact or one rule)",
-    ask: "one bullet: the question type in English, then its Arabic gloss, and the exam topic.",
+    ask: "one bullet that begins directly with its content (no label in front): the item type in English, then its Arabic gloss, and the subject area.",
     decode: "only the sentences that matter (at most 3 bullets) and one bullet for the decisive keyword.",
     basics: "ONE concept only: **Term** — a simple Arabic definition, then ONE cause → effect line in Arabic. No analogy unless the idea cannot be understood without one.",
     steps: "at most 2 numbered steps, in Arabic.",
@@ -779,7 +779,7 @@ const ONE_CALL_DEPTH = {
   },
   medium: {
     label: "MEDIUM (apply a concept or a priority)",
-    ask: "two bullets: the question type in English with its Arabic gloss and what the examiner wants, and the exam topic.",
+    ask: "two bullets that begin directly with their content (no label in front): the item type in English with its Arabic gloss and what the examiner wants, then the subject area.",
     decode: "the sentences that hold a number, a rule, a negation or the question itself (at most 6 bullets) and the decisive keyword.",
     basics: "1 or 2 concepts: **Term** — a simple Arabic definition, 2 cause → effect lines in Arabic, and (only when it helps) one line that starts with «تشبيه:» holding an everyday Arabic analogy.",
     steps: "3 or 4 numbered steps, in Arabic.",
@@ -789,7 +789,7 @@ const ONE_CALL_DEPTH = {
   },
   hard: {
     label: "HARD (calculation, select-all, lab interpretation or several traps)",
-    ask: "two bullets: the question type in English with its Arabic gloss and what the examiner wants, and the exam topic category.",
+    ask: "two bullets that begin directly with their content (no label in front): the item type in English with its Arabic gloss and what the examiner wants, then the subject area it tests.",
     decode: "one bullet per stem sentence that holds a number, rule, negation or the question itself, then one bullet for the decisive keyword and what it changes.",
     basics: "for each concept the question needs (1 to 4): **Term** — a simple Arabic definition that explains it from zero, 2 to 3 cause → effect lines in Arabic, and one line that starts with «تشبيه:» holding an everyday Arabic analogy.",
     steps: "2 to 5 numbered steps in Arabic that show HOW to think for this item type (for a calculation: every step with its numbers).",

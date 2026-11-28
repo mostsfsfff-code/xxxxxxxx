@@ -51,7 +51,7 @@ function ruleFact(sentence) {
 }
 
 /* → the same items, labeled. patches = [{ id, before, after, fact }] ; gaps = unresolved high-risk sentences */
-export function checkItems(items, { profile, now = Date.now(), patient, all = false, ground = null } = {}) {
+export function checkItems(items, { profile, now = Date.now(), patient, all = false, ground = null, noRangePatch = false } = {}) {
   const patches = [], gaps = [], pats = compiled(), ridx = rulesIndex();
   for (const it of items) {
     const s = it.sentence;
@@ -78,7 +78,7 @@ export function checkItems(items, { profile, now = Date.now(), patient, all = fa
     if (!all && !HIGH_RISK.has(it.kind)) continue;          // `all`: an exam item's KEY statement may be classified low-risk but a reference can still agree with it
     // 2 ─ lab value vs the range of the patient's sex / age stratum
     const ri = rangeInfo(s, patient, profile);             // once per sentence
-    const rc = contradictionOf(ri);
+    const rc = noRangePatch ? null : contradictionOf(ri);   // v3.84.3 · the tricks never get the raw English «X is above the reference range (…)» line: the values card already shows it
     if (rc) {
       it.text = rc.text; it.label = "corrected"; it.fact = rc.info.fact.id; it.before = s; it.note = "reference range — varies by lab";
       patches.push({ id: it.id, before: s, after: rc.text, fact: rc.info.fact.id });

@@ -14,12 +14,13 @@ B) Stop
 C) Continue`;
 const TEXT = `## 🔤 فكّ السؤال بالإنجليزي\n- **Platelets: 98,000/mm³ (admission value: 245,000/mm³)** — الصفائح نزلت\n- **Which action should the nurse take first?** — أي إجراء الأول\n\n## 📚 الأساس\nx`;
 
-test("decode: stem sentences with numbers / negations / the protocol are put back verbatim, none repeated, options never added", () => {
-  const out = repairDecode(TEXT, STEM);
-  assert.match(out, /No bleeding is noted/);
-  assert.match(out, /decreased by 2 units\/kg\/hr/);
-  assert.match(out, /Hemoglobin: stable/);
-  assert.match(out, /weighing 80 kg/);
+test("decode: a missing stem sentence is NEVER added as raw English; it is added only with its Arabic meaning (v3.84.3)", () => {
+  const raw = repairDecode(TEXT, STEM);
+  assert.ok(!/No bleeding is noted|Hemoglobin: stable/.test(raw), "no raw English sentence without Arabic");
+  const tr = (s) => (/bleeding/.test(s) ? "مفيش نزيف" : /Hemoglobin/.test(s) ? "الهيموجلوبين ثابت" : /weighing/.test(s) ? "الوزن 80 كجم" : /protocol/.test(s) ? "بروتوكول المستشفى" : "");
+  const out = repairDecode(TEXT, STEM, { translate: tr });
+  assert.match(out, /No bleeding is noted\.?\*\* — مفيش نزيف/);
+  assert.match(out, /Hemoglobin: stable\.?\*\* — الهيموجلوبين ثابت/);
   assert.equal((out.match(/Platelets: 98,000/g) || []).length, 1, "a covered sentence is not repeated");
   assert.ok(!/Hold|Continue/.test(out), "options are not part of the decode");
   assert.ok(out.indexOf("Hemoglobin") < out.indexOf("Which action"), "stem order is kept (question last)");

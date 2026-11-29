@@ -10,7 +10,8 @@ import { norm } from "./accuracy.js";
 import { profileKey, examOf, penalizesWrongPicks } from "./profile.js";
 import { CAL, DEFAULT_THRESHOLDS } from "./calibration.js";
 import { rangeInfo, rangeContradiction, patientOf, describeRange } from "./kb/ranges.js";
-import { auditClinicalCalculations, maskOptionsWhenCalculationConflicts, isBlockingConflict, GENERIC_CALCULATION_CONFLICT_AR, FORMULA_WITHHELD_AR } from "./clinical-calculations.js";
+import { auditClinicalCalculations, maskOptionsWhenCalculationConflicts, isBlockingConflict, GENERIC_CALCULATION_CONFLICT_AR, FORMULA_WITHHELD_AR, INPUTS_UNCONFIRMED_AR, calcConflictAr } from "./clinical-calculations.js";
+import { debugLog, studentSafeLine } from "./debuglog.js";
 import { evalExpr } from "./arith.js";
 import { needsCalculation } from "./calc-gate.js";
 
@@ -268,7 +269,7 @@ export function dataDoubts(L, minP = 0.7) {
 export const thresholdsFor = (profile) => { const k = profileKey(profile || {}); const c = CAL[k] || CAL[(profile && profile.discipline) || ""] || null; return c ? { ...DEFAULT_THRESHOLDS, ...c.thresholds, calibrated: !!c.calibrated, n: c.n || 0, highErr: c.highErr } : { ...DEFAULT_THRESHOLDS, calibrated: false, n: 0 }; };
 
 /* ── the one function: raw brief + logprobs + stem + profile → the assessment ── */
-export function assessSolve({ raw, logprobs, stem = "", profile, kbFlags = [], sourceDataText = "" } = {}) {
+export function assessSolve({ raw, logprobs, stem = "", profile, kbFlags = [], sourceDataText = "", sourceIsDirectText = false } = {}) {
   const b = parseBrief(raw);
   const th = thresholdsFor(profile);
   const L = normLogprobs(logprobs);
@@ -319,16 +320,21 @@ export function assessSolve({ raw, logprobs, stem = "", profile, kbFlags = [], s
     contextText: `${stem} ${b.type} ${b.keyword} ${b.concepts}`,
     optionText: yes ? `${yes.letter}) ${yes.why}` : "",
     requiresCalculation: calcNeeded,
+    sourceIsDirectText,   // v3.84.4 · direct text: the cleaned stem is itself enough to confirm the calculation inputs
   });
   for (const c of clinicalCalculationAudit.conflicts) {
-    if (!isBlockingConflict(c)) {   // v3.67: one formula withheld ≠ a failed answer: a concern for that formula only (no flag, no LOW tier)
+    if (!isBlockingConflict(c)) {
+      // v3.84.4 GRACEFUL DEGRADATION: a formula withheld / an input that could not be confirmed is a calm note, never a flag, never LOW, never a cleared answer.
+      // The English diagnostic goes to the debug log; the student gets one short Arabic line (a purely informational difference is not shown at all).
+      debugLog("calc-advisory", `${c.code}: ${c.message}`);
       issues.push(c.message);
-      if (!concerns.some((x) => x.code === "formula-inputs-unconfirmed")) concerns.push({ code: "formula-inputs-unconfirmed", en: c.message, ar: FORMULA_WITHHELD_AR });
+      if (c.severity === "low") continue;
+      if (!concerns.some((x) => x.code === "formula-inputs-unconfirmed")) concerns.push({ code: "formula-inputs-unconfirmed", en: "some calculation inputs could not be fully confirmed from the question: double-check the numbers", ar: c.impact === "advisory" ? INPUTS_UNCONFIRMED_AR : FORMULA_WITHHELD_AR });
       continue;
     }
     flags.push({ code: "clinical-calculation", msg: c.message });
     issues.push(c.message);
-    concerns.push({ code: c.code, en: c.message, ar: GENERIC_CALCULATION_CONFLICT_AR });
+    concerns.push({ code: c.code, en: c.message, ar: calcConflictAr(c) });
   }
   if (/\b(?:calculat|dose|dosage|mL\/h|drip|rate|conversion)\w*/i.test(`${b.type} ${stem}`) && !b.calc) { reasons.push("a calculation item without a CALC line"); issues.push("a calculation item without a CALC line"); }   // bookkeeping: internal only
 
@@ -388,8 +394,13 @@ export function banner(a, lang = "ar") {
   // v3.67: a finding reaches the student ONCE. Flags and concerns are two views of the same finding (the English flag message and its localized concern),
   // so lines are de-duplicated on normalised text before the list is cut.
   const seenWhy = new Set();
-  const why = [...(a.flags || []).map((f) => f.msg), ...(a.concerns || []).map((c) => (ar ? c.ar : c.en))].filter(Boolean)
+  // v3.84.4 · raw English diagnostics («ag: source complete; solver na, hco3», «non-equivalent readings …») never reach an Arabic screen: they are logged, and the localized concern is shown instead
+  const concernCodes = new Set((a.concerns || []).map((c) => c.code));
+  const flagLines = (a.flags || []).filter((f) => !concernCodes.has(f.code)).map((f) => studentSafeLine(f.msg, ar, "banner-flag"));
+  const concernLines = (a.concerns || []).map((c) => studentSafeLine(ar ? c.ar : c.en, ar, "banner-concern"));
+  const why = [...flagLines, ...concernLines].filter(Boolean)
     .filter((line) => { const k = String(line).replace(/\s+/g, " ").trim().toLowerCase(); if (seenWhy.has(k)) return false; seenWhy.add(k); return true; }).slice(0, 4);
+  if (!why.length && (a.clinicalSafetyAudit?.conflicts || []).length) why.push(ar ? "فحص السلامة السريرية لقى نقطة محتاجة مراجعة قبل ما تعتمد الإجابة." : "The clinical-safety check found a point that needs review before you rely on this answer.");
   const head = ar ? (a.tier === "LOW" ? "الذكاء الاصطناعي مش متأكد من الإجابة دي" : "راجع الإجابة دي كويس") : (a.tier === "LOW" ? "AI is not sure about this answer" : "Double-check this answer");
   const guardConflicts = [
     ...(a.clinicalCalculationAudit?.conflicts || []).filter(isBlockingConflict),
@@ -419,7 +430,7 @@ function maskCalculationConflictsInLesson(text, lang, conflicts) {
   const rest = t.slice(start);
   const nextH = /\n##\s/.exec(rest);
   const tail = nextH ? rest.slice(nextH.index) : "";
-  const details = conflicts.slice(0, 3).map((c) => `- ${c.message}`).join("\n");
+  const details = (lang === "en" ? conflicts.slice(0, 3).map((c) => `- ${c.message}`) : [...new Set(conflicts.slice(0, 3).map((c) => (/^[\u0600-\u06FF]/.test(String(c.message || "")) ? c.message : calcConflictAr(c))))].map((x) => `- ${x}`)).join("\n");
   const body = lang === "en"
     ? `\n- **No answer choice is confirmed.** An independent calculation found a numerical or formula conflict. Do not memorize a selected option until the inputs and equation are reconciled.\n${details}\n`
     : `\n- **مينفعش نعتمد اختيار صحيح حاليًا.** الحساب المستقل كشف تعارضًا في المعادلة أو النتيجة الرقمية. ما تحفظش اختيارًا قبل مراجعة المدخلات والمعادلة.\n${details}\n`;

@@ -167,6 +167,7 @@ export function parseData(s) {
   }).filter(Boolean);
 }
 
+const DERIVED_NAME = /^(?:anion\s*gap|AG|(?:corrected|adjusted)\s+\w+|delta\s*gap|delta[-\s]?delta|(?:calc(?:ulated)?\s+)?(?:serum\s+)?osmolal(?:ity|ar)?(?:\s*gap)?|OG|winter\w*|expected\s+pa?co[2₂]\w*|MAP|mean\s+arterial\s+pressure|BMI|BSA|IBW|eGFR|GFR|CrCl|creatinine\s+clearance|SVR|PVR|cardiac\s+output|A-?a\s+gradient|FeNa|infusion\s+rate|drip\s+rate|flow\s+rate)\b/i;
 export function postCheck(out, { stem = "", dict, language = null } = {}) {
   const fixed = { ...out }; const issues = []; let fixes = 0;
   const textKeys = ["short_rationale", "why_ar", "ask", "decode", "basics", "steps", "options", "vary", "memo", "tricks", "concepts"];
@@ -193,6 +194,7 @@ export function postCheck(out, { stem = "", dict, language = null } = {}) {
        (normal ranges, "if the stem said 55 instead …"), so scanning them would raise false alarms and waste the one escalation request. */
     const prose = normDigits([fixed.short_rationale, fixed.calc].join("\n"));
     for (const d of parseData(fixed.data)) {
+      if (DERIVED_NAME.test(d.name)) continue;   // v3.84.4 · a value the model COMPUTED (anion gap, Winter's, osmolality …) is not a source reading: the calculation audit checks it, it must not buy an escalation
       if (!new RegExp(`(?<![\\d.])${esc(d.value)}(?!\\d|\\.\\d)`).test(srcText)) { issues.push({ code: "data-not-in-source", severity: "high", detail: `${d.name}=${d.value}` }); continue; }
       if (d.name.length < 3) continue;
       /* only a value stated for that very name ("aPTT is 69", "weight = 82", "K: 3.1"): a bare word like "units" next to some other number is not a restatement */

@@ -7,7 +7,9 @@
  * sieving coefficient is NOT silently replaced with the unbound fraction.
  */
 
-import { extractMeasurements } from "./clinical-measurements.js";
+import { extractMeasurements, ELECTROLYTE_KEYS, isDoseTail } from "./clinical-measurements.js";
+import { stemOf } from "./stem-split.js";
+import { debugLog } from "./debuglog.js";
 import { extractClaims, verifyClaims } from "./calc-claims.js";
 
 const NUM = "-?[0-9\\u0660-\\u0669]+(?:[.,٫][0-9\\u0660-\\u0669]+)?";
@@ -92,6 +94,7 @@ export function parseClinicalDataDiagnostics(text = "") {
     const value = num(m[2]);
     if (!Number.isFinite(value)) continue;
     let tail = String(m[3] || "").trim().replace(/\s+/g, " ");
+    if (ELECTROLYTE_KEYS.has(key) && isDoseTail(tail)) continue;   // v3.84.4 UNIT GUARD: «chloride=100 mL» is a fluid volume, never a blood reading
     let scopedKey = key;
     // «potassium=7.1 mmol/L (hemolyzed)», «hb=11.2 g/dL (baseline)»: a qualifier printed after the unit scopes THIS reading, not the analyte
     const cue = /\(\s*([^()]*?(?:baseline|historical|prior|previous|premorbid|usual|h(?:a)?emoly[sz]ed|non[-\s]?h(?:a)?emoly[sz]ed|repeat(?:ed)?|current)[^()]*?)\s*\)/i.exec(tail);
@@ -228,7 +231,8 @@ export function replaceAuditItemsByMessage(existing = [], incoming = [], getMess
 }
 
 export function extractLabelledClinicalData(text = "") {
-  const source = String(text || "");
+  // v3.84.4 · patient readings come from the STEM only: the answer options hold drugs, fluids and doses, never the patient's values
+  const source = stemOf(String(text || ""));
   const table = extractMarkdownTablePairs(source);
   const scanSource = source.split(/\r?\n/).map((line, i) => table.excluded.has(i) ? "" : line).join("\n");
   const pairs = [...table.pairs];
@@ -602,7 +606,7 @@ function authorityInputRequirements(facts, computed, generatedText = "", context
    (baseline, hemolyzed) are NOT grounded this way: their identity must come from the extractor. */
 const GROUND_ALIASES = { sbp: ["bp", "blood pressure", "systolic"], dbp: ["bp", "blood pressure", "diastolic"] };
 export function groundedInSource(sourceText, key, val) {
-  const text = String(sourceText || "");
+  const text = stemOf(String(sourceText || ""));   // v3.84.4 · a number printed in an answer option is never a grounded patient value
   if (!text || !Number.isFinite(val) || /(?:baseline|hemolyzed)$/.test(key)) return false;
   const aliases = [...(KEY_ALIASES[key] || []), ...(GROUND_ALIASES[key] || [])].filter((a) => a.length > 1 || key === "potassium");
   if (!aliases.length) return false;
@@ -658,12 +662,19 @@ export function extractCorrectAnswerSection(text = "") {
 
 /* v3.84.3 · `requiresCalculation === false` (the question asks for no calculation and the reply has no explicit equation: see calc-gate.js) → the audit does not run at all.
    undefined keeps the old behaviour for every caller that has not decided yet. */
+/* mmol/L ≡ mEq/L for the monovalent blood electrolytes: the two spellings of the SAME reading are not a disagreement */
+const unitKey = (key, u) => { const x = String(u || "").toLowerCase().replace(/\s/g, ""); return ELECTROLYTE_KEYS.has(key) && /^(?:meq|mmol)\/l$/.test(x) ? "mmol/l" : x; };
+let _authCache = { text: null, facts: {} };
+function authorityFacts_(text) { if (_authCache.text !== text) _authCache = { text, facts: parseClinicalData(text) }; return _authCache.facts; }
 const NO_CALCULATION_AUDIT = () => ({ domains: {}, results: [], missingInputs: [], notes: [], conflicts: [], inputCount: 0, sourceVerification: { required: false, method: "not run: no calculation involved", authorityFieldsAvailable: 0, modelFieldsAvailable: 0, missingSourceFields: [], missingModelFields: [] }, triggered: false, status: "no-structured-inputs", skipped: true });
-export function auditClinicalCalculations({ dataText = "", secondaryDataText = "", authorityDataText = "", modelDataText = "", sourceText = "", requireAuthorityInputs = false, narrative = "", answerText = "", calcText = "", contextText = "", optionText = "", requiresCalculation } = {}) {
+export function auditClinicalCalculations({ dataText = "", secondaryDataText = "", authorityDataText = "", modelDataText = "", sourceText = "", requireAuthorityInputs = false, narrative = "", answerText = "", calcText = "", contextText = "", optionText = "", requiresCalculation, sourceIsDirectText = false } = {}) {
   if (requiresCalculation === false) return NO_CALCULATION_AUDIT();
   const generatedText = [narrative, answerText, calcText, optionText].filter(Boolean).join("\n");
   const combined = [contextText, generatedText].filter(Boolean).join("\n");
-  const sourceTexts = [dataText, ...(Array.isArray(secondaryDataText) ? secondaryDataText : [secondaryDataText]), authorityDataText].filter((x) => String(x || "").trim());
+  /* v3.84.4 · DIRECT TEXT (not an image / OCR): the cleaned question STEM is itself the source of truth, so it is read first and the solver's own DATA channel is only a cross-check.
+     Whether the solver happened to find every input again in its Arabic explanation no longer decides whether a calculation is shown. */
+  const textTruth = !!sourceIsDirectText && String(authorityDataText || "").trim().length > 0;
+  const sourceTexts = (textTruth ? [authorityDataText, dataText, ...(Array.isArray(secondaryDataText) ? secondaryDataText : [secondaryDataText])] : [dataText, ...(Array.isArray(secondaryDataText) ? secondaryDataText : [secondaryDataText]), authorityDataText]).filter((x) => String(x || "").trim());
   const sourceReports = sourceTexts.map(parseClinicalDataDiagnostics);
   const sourceFacts = sourceReports.map((x) => x.facts).filter((x) => Object.keys(x).length);
   const authorityFacts = parseClinicalData(authorityDataText);
@@ -675,7 +686,8 @@ export function auditClinicalCalculations({ dataText = "", secondaryDataText = "
   const readings = new Map();
   for (const report of sourceReports) {
     for (const d of report.duplicates) {
-      inputConflicts.push({ code: `within-source-${d.key}-ambiguous`, severity: "high", message: `The same source contains multiple non-equivalent readings for ${d.key}: ${d.first.raw} versus ${d.repeated.raw}. This may be a current/baseline/reference value mix-up; re-read and time-label the source before calculating.` });
+      // v3.84.4 · an ambiguous reading withholds the calculations that need it; it never blocks the answer (impact "advisory")
+      inputConflicts.push({ code: `within-source-${d.key}-ambiguous`, severity: "moderate", impact: "advisory", message: `The same source contains multiple non-equivalent readings for ${d.key}: ${d.first.raw} versus ${d.repeated.raw}. This may be a current/baseline/reference value mix-up; re-read and time-label the source before calculating.` });
     }
   }
   for (const factsFromSource of sourceFacts) {
@@ -685,18 +697,28 @@ export function auditClinicalCalculations({ dataText = "", secondaryDataText = "
       if (!facts[key]) facts[key] = reading;
     }
   }
+  const stemReadings = new Set();   // keys whose value was read from the stem itself in direct-text mode: the stem wins over the solver's copy
   for (const [key, values] of readings) {
+    const stemHasKey = textTruth && !!authorityFacts_(authorityDataText)[key];
     for (let i = 0; i < values.length; i++) for (let j = i + 1; j < values.length; j++) {
+      if (stemHasKey && i > 0) continue;                       // two solver copies disagreeing with each other is irrelevant while the stem holds the value
       const a = values[i], b = values[j];
-      if (!close(a.value, b.value, 0.0001, 0.0001) || (a.unit && b.unit && a.unit.toLowerCase() !== b.unit.toLowerCase())) {
-        inputConflicts.push({ code: `extraction-${key}-mismatch`, severity: "high", message: `Independent source readings disagree about ${key}: ${a.raw} versus ${b.raw}. Do not calculate from either value until the original source is re-read.` });
+      const sameUnit = !a.unit || !b.unit || unitKey(key, a.unit) === unitKey(key, b.unit);
+      if (!close(a.value, b.value, 0.0001, 0.0001) || !sameUnit) {
+        if (stemHasKey) {
+          // the solver's transcription differs from the verbatim stem: the stem value is used, the difference is only a quiet note
+          stemReadings.add(key);
+          inputConflicts.push({ code: `solver-reading-differs-${key}`, severity: "low", impact: "advisory", message: `The solver's copy of ${key} (${b.raw}) differs from the question text (${a.raw}); the value printed in the question was used.` });
+          continue;
+        }
+        inputConflicts.push({ code: `extraction-${key}-mismatch`, severity: "moderate", impact: "advisory", message: `Independent source readings disagree about ${key}: ${a.raw} versus ${b.raw}. Do not calculate from either value until the original source is re-read.` });
       }
     }
   }
   // Model-extracted method constants/relations must be confirmed by the separate source-reading pass;
   // otherwise the model could smuggle a made-up SC=fu relation or ethanol divisor into DATA.
-  if (facts.scequalsfu && !authorityFacts.scequalsfu) inputConflicts.push({ code: "sc-fu-relation-unverified", severity: "high", message: "The SC=fu relationship appears in model-extracted data but is not present in the separate source-reading pass. Do not cancel fu or calculate the infusion rate until the source is re-read." });
-  if (facts.ethanoldivisor && !authorityFacts.ethanoldivisor) inputConflicts.push({ code: "ethanol-divisor-unverified", severity: "high", message: "The ethanol divisor appears in model-extracted data but is not present in the separate source-reading pass. Do not use it as a validated coefficient." });
+  if (facts.scequalsfu && !authorityFacts.scequalsfu) inputConflicts.push({ code: "sc-fu-relation-unverified", severity: "moderate", impact: "advisory", message: "The SC=fu relationship appears in model-extracted data but is not present in the separate source-reading pass. Do not cancel fu or calculate the infusion rate until the source is re-read." });
+  if (facts.ethanoldivisor && !authorityFacts.ethanoldivisor) inputConflicts.push({ code: "ethanol-divisor-unverified", severity: "moderate", impact: "advisory", message: "The ethanol divisor appears in model-extracted data but is not present in the separate source-reading pass. Do not use it as a validated coefficient." });
   const combinedDomains = clinicalDomains(combined);
   const mergedDataText = Object.values(facts).map((f) => `${f.key}=${f.value} ${f.unit}`.trim()).join("; ");
   // A conflict in one formula's inputs must not erase unrelated verified math.
@@ -704,7 +726,7 @@ export function auditClinicalCalculations({ dataText = "", secondaryDataText = "
   const conflictedKeys = new Set();
   for (const item of inputConflicts) {
     const m = /^(?:within-source|extraction)-([a-z0-9_]+)-(?:ambiguous|mismatch)$/.exec(item.code || "");
-    if (m) conflictedKeys.add(m[1]);
+    if (m && !(textTruth && stemReadings.has(m[1]))) conflictedKeys.add(m[1]);
   }
   const calculationFacts = Object.fromEntries(Object.entries(facts).filter(([key]) => !conflictedKeys.has(key)));
   if (inputConflicts.some((item) => item.code === "sc-fu-relation-unverified")) delete calculationFacts.scequalsfu;
@@ -720,7 +742,7 @@ export function auditClinicalCalculations({ dataText = "", secondaryDataText = "
     authority: missingAuthorityFields(requirement.fields, authorityFacts, grounded),
     model: missingAuthorityFields(requirement.fields, modelFacts),
   }));
-  const failedRequirements = missingByRequirement.filter((x) => x.authority.length || x.model.length);
+  const failedRequirements = missingByRequirement.filter((x) => x.authority.length || (!textTruth && x.model.length));   // direct text: the stem is enough, the solver channel is not required
   const missingAuthority = [...new Set(failedRequirements.flatMap((x) => x.authority))];
   const missingModel = [...new Set(failedRequirements.flatMap((x) => x.model))];
   const unverifiedResultIds = new Set(failedRequirements.flatMap((x) => x.requirement.resultIds));
@@ -728,9 +750,11 @@ export function auditClinicalCalculations({ dataText = "", secondaryDataText = "
   // An unconfirmed input of any other formula (MAP, Winter, Fick/SVR, osmolal gap, R0, Δ-baseline) withholds THAT formula only.
   const CORE_FAMILY = new Set(["ag", "corrected-ag", "delta-gap", "triple-acid-base"]);
   const describe = (list) => list.map((x) => `${x.requirement.id}: source ${x.authority.length ? x.authority.join(", ") : "complete"}; solver ${x.model.length ? x.model.join(", ") : "complete"}`).join(" | ");
+  // v3.84.4 GRACEFUL DEGRADATION: unconfirmed inputs never block the reply, not even for the anion-gap family. The affected formula is withheld (its results are filtered out below)
+  // and a quiet review note is shown; only a PROVEN mathematical contradiction in the model's own output blocks (reported-*-mismatch / arithmetic-inconsistent).
   const blockingFailed = failedRequirements.filter((x) => CORE_FAMILY.has(x.requirement.id));
   const withheldFailed = failedRequirements.filter((x) => !CORE_FAMILY.has(x.requirement.id));
-  if (blockingFailed.length) inputConflicts.push({ code: "clinical-inputs-not-independently-confirmed", severity: "high", impact: "blocking", message: `Inputs required for these specific numerical calculations were not independently confirmed: ${describe(blockingFailed)}. Do not confirm those results from a single extraction channel.` });
+  if (blockingFailed.length) inputConflicts.push({ code: "clinical-inputs-not-independently-confirmed", severity: "moderate", impact: "formula-withheld", message: `Inputs required for these specific numerical calculations were not independently confirmed: ${describe(blockingFailed)}. Those calculations are withheld; the explanation is unaffected.` });
   if (withheldFailed.length) inputConflicts.push({ code: "clinical-inputs-not-independently-confirmed", severity: "moderate", impact: "formula-withheld", message: `Inputs required for these specific numerical calculations were not independently confirmed: ${describe(withheldFailed)}. Only these calculations are withheld; independently verified results are unaffected.` });
   // Auxiliary change-from-baseline results are shown/verified only when BOTH readings were seen by the source channel.
   const auxNeeds = { "hb-decline": ["hb", "hbbaseline"], "creatinine-delta": ["creatinine", "creatininebaseline"], "creatinine-ratio": ["creatinine", "creatininebaseline"] };
@@ -761,10 +785,10 @@ export function auditClinicalCalculations({ dataText = "", secondaryDataText = "
   const unsupportedOutputs = [];
   const claimed = new Set(claims.map((c) => c.id));
   const hasResult = (id) => computed.results.some((r) => r.id === id);
-  if (computed.domains.hemodynamics && !hasResult("svr") && claimed.has("svr")) unsupportedOutputs.push({ code: "svr-without-inputs", severity: "high", message: "An SVR result is reported, but the structured case inputs are insufficient to independently calculate it. Do not present the number as verified." });
-  if (computed.domains.osmolality && !hasResult("og") && claimed.has("og")) unsupportedOutputs.push({ code: "og-without-inputs", severity: "high", message: "An osmolal-gap result is reported, but sodium, glucose, BUN, and measured osmolality (with a consistent ethanol method when applicable) were not all available. Do not present the number as verified." });
-  if (computed.domains.acidBase && !hasResult("ag") && claimed.has("ag")) unsupportedOutputs.push({ code: "ag-without-inputs", severity: "high", message: "An anion-gap number is reported, but verified sodium, chloride and bicarbonate values in compatible units are not all available. Do not present the number as verified." });
-  if (computed.domains.crRT && computed.domains.proteinPK && !hasResult("r0") && claimed.has("r0")) unsupportedOutputs.push({ code: "r0-without-inputs", severity: "high", message: "An infusion rate is reported without all required drug-specific PK/CRRT inputs. Do not provide a numerical maintenance rate or substitute an assumed sieving coefficient." });
+  if (computed.domains.hemodynamics && !hasResult("svr") && claimed.has("svr")) unsupportedOutputs.push({ code: "svr-without-inputs", severity: "moderate", impact: "advisory", message: "An SVR result is reported, but the structured case inputs are insufficient to independently calculate it. Do not present the number as verified." });
+  if (computed.domains.osmolality && !hasResult("og") && claimed.has("og")) unsupportedOutputs.push({ code: "og-without-inputs", severity: "moderate", impact: "advisory", message: "An osmolal-gap result is reported, but sodium, glucose, BUN, and measured osmolality (with a consistent ethanol method when applicable) were not all available. Do not present the number as verified." });
+  if (computed.domains.acidBase && !hasResult("ag") && claimed.has("ag")) unsupportedOutputs.push({ code: "ag-without-inputs", severity: "moderate", impact: "advisory", message: "An anion-gap number is reported, but verified sodium, chloride and bicarbonate values in compatible units are not all available. Do not present the number as verified." });
+  if (computed.domains.crRT && computed.domains.proteinPK && !hasResult("r0") && claimed.has("r0")) unsupportedOutputs.push({ code: "r0-without-inputs", severity: "moderate", impact: "advisory", message: "An infusion rate is reported without all required drug-specific PK/CRRT inputs. Do not provide a numerical maintenance rate or substitute an assumed sieving coefficient." });
   const seenConflict = new Set();
   const conflicts = [...inputConflicts, ...formulaFindings, ...valueConflicts, ...unsupportedOutputs].filter((c) => { const k = `${c.code}|${c.message}`; if (seenConflict.has(k)) return false; seenConflict.add(k); return true; });
   const activeCalculationDomain = computed.domains.hemodynamics || computed.domains.osmolality || computed.domains.acidBase
@@ -841,7 +865,7 @@ export function maskOptionsWhenCalculationConflicts(text = "") {
 }
 
 export function renderClinicalAuditForStudent(audit, lang = "ar") {
-  if (!audit || !audit.triggered || !audit.results.length || audit.conflicts.length) return "";
+  if (!audit || !audit.triggered || !audit.results.length || audit.conflicts.some(isBlockingConflict)) return "";   // v3.84.4 · a calm advisory note never hides the verified arithmetic
   const ar = lang !== "en";
   const rows = audit.results.map((r) => `- **${r.label}: ${r.value} ${r.unit}** — ${r.formula}${r.note ? `. ${r.note}` : ""}`);
   const head = ar ? "## 🧮 مراجعة الحسابات" : "## 🧮 Calculation check";
@@ -855,38 +879,40 @@ export function renderClinicalAuditForStudent(audit, lang = "ar") {
 // management prose while one of these high-impact numeric conflicts remains.
 export function blocksClinicalSynthesisForCalculationConflict(audit, clinicalContext = false) {
   if (!clinicalContext || !audit || !audit.domains?.acidBase || !Array.isArray(audit.conflicts)) return false;
-  const blocking = /^(?:reported-(?:corrected-)?ag-(?:mismatch|arithmetic-inconsistent)|ag-without-inputs|extraction-[a-z0-9_]+-mismatch|within-source-[a-z0-9_]+-ambiguous)$/;
-  return audit.conflicts.some((c) => c?.severity === "high" && blocking.test(String(c.code || "")))
-    || audit.conflicts.some((c) => c?.severity === "high" && c.impact !== "formula-withheld" && c.code === "clinical-inputs-not-independently-confirmed");
+  // v3.84.4 · ONLY a proven mathematical contradiction in the model's own reported result blocks the synthesis.
+  // Missing / unconfirmed / ambiguous INPUTS (ag-without-inputs, extraction-*, within-source-*, clinical-inputs-not-independently-confirmed) degrade gracefully: calm review note, reply shown.
+  const blocking = /^reported-(?:corrected-)?ag-(?:mismatch|arithmetic-inconsistent)$/;
+  return audit.conflicts.some((c) => c?.severity === "high" && isBlockingConflict(c) && blocking.test(String(c.code || "")));
 }
 
 // When the model's number is wrong but source channels agree, show only the
 // deterministic arithmetic and the conflict. Never expose recomputed values if
 // the inputs themselves disagree or were not independently corroborated.
+/* v3.84.4 · ONE Arabic sentence for a proven calculation conflict (numbers from the conflict itself); the English technical message stays in the debug log */
+export function calcConflictAr(c) {
+  if (c && Number.isFinite(c.reported) && Number.isFinite(c.computed)) return `إعادة الحساب المستقلة أعطت ${c.computed}${c.unit ? ` ${c.unit}` : ""} بينما الإجابة ذكرت ${c.reported}${c.unit ? ` ${c.unit}` : ""}.`;
+  return GENERIC_CALCULATION_CONFLICT_AR;
+}
 export function renderClinicalCalculationConflictForStudent(audit, lang = "ar") {
-  if (!audit || !audit.conflicts?.length) return "";
+  const blocking = (audit && Array.isArray(audit.conflicts) ? audit.conflicts : []).filter(isBlockingConflict);
+  if (!blocking.length) return "";
   const ar = lang !== "en";
-  // `audit.results` has already been filtered per formula: only outputs whose
-  // own inputs passed source corroboration remain. A missing CVP must not hide
-  // a separately corroborated anion gap or Winter calculation.
+  // `audit.results` has already been filtered per formula: only outputs whose own inputs passed corroboration remain.
   const rows = Array.isArray(audit.results)
     ? audit.results.map((r) => `- **${r.label}: ${r.value} ${r.unit}** — ${r.formula}${r.note ? `. ${r.note}` : ""}`)
     : [];
-  const hasInputIssue = audit.conflicts.some((c) => /^(?:extraction-|within-source-)/.test(String(c.code || "")) || c.code === "clinical-inputs-not-independently-confirmed");
-  const conflicts = audit.conflicts.slice(0, 5).map((c) => `- ${c.message}`);
-  const head = ar ? "## 🧮 تدقيق الحسابات الذي أوقف اعتماد الإجابة" : "## 🧮 Calculation audit that blocked the generated answer";
+  for (const c of blocking) debugLog("calc-conflict", `${c.code}: ${c.message}`);
+  const lines = ar ? [...new Set(blocking.slice(0, 5).map(calcConflictAr))].map((x) => `- ${x}`) : blocking.slice(0, 5).map((c) => `- ${c.message}`);
+  const head = ar ? "## 🧮 تدقيق الحسابات" : "## 🧮 Calculation audit";
   const intro = rows.length
-    ? (hasInputIssue
-      ? (ar ? "نعرض فقط الحسابات التي اجتازت مطابقة مدخلاتها الخاصة؛ أما الحسابات التي تنقصها مدخلات أو تختلف قراءاتها فقد حُجبت." : "Only calculations whose own inputs passed corroboration are shown; calculations with missing or conflicting inputs have been withheld.")
-      : (ar ? "هذه إعادة حساب برمجية من القيم المستخرجة؛ وهي لا تثبت وحدها أن قراءة المصدر صحيحة. لم يُعتمد النص الطبي الذي ولّده النموذج." : "These are deterministic recalculations from the extracted values; they do not by themselves prove that source transcription is correct. The model-generated clinical text has not been cleared."))
-    : (ar ? "توجد مشكلة في هوية/توافق مدخلات الحساب نفسها؛ لذلك لم نعرض ناتجًا محسوبًا باعتباره موثوقًا." : "The calculation inputs themselves conflict or are not independently corroborated, so no derived result is presented as reliable.");
-  const sourceCaveat = audit.sourceVerification?.required
-    ? (ar ? "طريقة القراءة الثانية قد تكون بواسطة نموذج آخر؛ وليست OCR مستقلاً أو مراجعة بشرية." : "The second reading may be model-generated; it is not independent OCR or human verification.")
-    : "";
-  return [head, intro, ...rows, ...(conflicts.length ? [ar ? "**سبب الإيقاف:**" : "**Blocking findings:**", ...conflicts] : []), sourceCaveat].filter(Boolean).join("\n");
+    ? (ar ? "نعرض الحسابات المؤكدة فقط؛ ولم يُعتمد الجزء الذي تعارض مع إعادة الحساب." : "Only confirmed calculations are shown; the part that disagreed with the recalculation was not accepted.")
+    : (ar ? "إعادة الحساب المستقلة لقت تعارضًا مؤكدًا في الأرقام، فلم نعرض ناتجًا محسوبًا باعتباره موثوقًا." : "The independent recalculation found a confirmed numerical conflict, so no derived result is presented as reliable.");
+  return [head, intro, ...rows, ar ? "**سبب الإيقاف:**" : "**Blocking finding:**", ...lines].filter(Boolean).join("\n");
 }
 
 /* conflicts that must clear the answer / force LOW (everything except a single formula being withheld) */
-export const isBlockingConflict = (c) => !!c && c.impact !== "formula-withheld";
+export const isBlockingConflict = (c) => !!c && c.impact !== "formula-withheld" && c.impact !== "advisory";
 export const GENERIC_CALCULATION_CONFLICT_AR = "الحساب المستقل كشف تعارضًا في الأرقام أو المعادلة؛ لا تعتمد الاختيار قبل تصحيحه.";
+/* v3.84.4 · the ONE calm Arabic line the student sees for an input that could not be fully confirmed (the technical detail stays in the debug log) */
+export const INPUTS_UNCONFIRMED_AR = "بعض أرقام الحساب ما اتأكدتش بالكامل من نص السؤال، فاتحجب الحساب ده بس. راجع الأرقام بنفسك.";
 export const FORMULA_WITHHELD_AR = "تعذر تأكيد مدخلات حساب معيّن من المصدر؛ حُجب هذا الحساب وحده ولم تتأثر الحسابات الأخرى المؤكدة.";

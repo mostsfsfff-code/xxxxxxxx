@@ -22,7 +22,8 @@ import { render, indexSource, HIGH_RISK } from "./accuracy.js";
 import { stats as trustStats } from "./trust.js";
 import { needsCalculation } from "./calc-gate.js";
 import { assessSolve, parseBrief, banner as makeBanner, reconcileLesson } from "./solvecheck.js";
-import { auditClinicalCalculations, formatClinicalCalculationAudit, extractClinicalDataBlock, extractLabelledClinicalData, mergeOriginalSourceText, mergeExtractedClinicalData, replaceAuditItemsByMessage, stripPartialClinicalDataBlock, renderClinicalAuditForStudent, renderClinicalCalculationConflictForStudent, blocksClinicalSynthesisForCalculationConflict, buildPreGenerationCalculationHandoff, stripOptionReviewSection, extractCorrectAnswerSection, isBlockingConflict, GENERIC_CALCULATION_CONFLICT_AR, FORMULA_WITHHELD_AR } from "./clinical-calculations.js";
+import { auditClinicalCalculations, formatClinicalCalculationAudit, extractClinicalDataBlock, extractLabelledClinicalData, mergeOriginalSourceText, mergeExtractedClinicalData, replaceAuditItemsByMessage, stripPartialClinicalDataBlock, renderClinicalAuditForStudent, renderClinicalCalculationConflictForStudent, blocksClinicalSynthesisForCalculationConflict, buildPreGenerationCalculationHandoff, stripOptionReviewSection, extractCorrectAnswerSection, isBlockingConflict, GENERIC_CALCULATION_CONFLICT_AR, FORMULA_WITHHELD_AR, INPUTS_UNCONFIRMED_AR, calcConflictAr } from "./clinical-calculations.js";
+import { debugLog } from "./debuglog.js";
 import { filterTrustForBlockedClinicalSynthesis } from "./studentview.js";
 import { auditClinicalSafety, formatClinicalSafetyAudit, isPotentialClinicalContext } from "./clinical-safety.js";
 import { auditClinicalQuality, formatClinicalQualityAudit, formatGroundingSources, isHealthDomainContext, isExamItem, CLINICAL_QUALITY_INSTRUCTION, EXAM_QUALITY_INSTRUCTION } from "./clinical-quality.js";
@@ -99,6 +100,8 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
   let extraction = null;                                        // { sourceType, text, complete } — what the extraction STAGE read (the only text a screenshot or scanned PDF ever has)
   const srcItems = () => (doc ? itemsFromSaved(null, doc) : dataUrl ? [{ t: "image", name: "image" }] : []);
   const srcTypeOf = () => { const it = srcItems(); return it.some((x) => x.t === "image") ? "image" : it.some((x) => x.t === "pdf") ? "pdf" : "text"; };
+  /* v3.84.4 · direct numeric text (typed / pasted / Word / a text note): NOT an image, a scanned page or a PDF. Then the cleaned question stem is itself the source of truth for the calculation inputs. */
+  const isDirectText = (text) => srcTypeOf() === "text" && !!String(text || "").trim();
   let _model = null, _modelKey = "";
   const srcModel = () => {                                      // built once per extraction state (items never change during an analysis): never on the request path twice
     const key = extraction ? `${extraction.complete}:${extraction.text.length}` : "-";
@@ -134,7 +137,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
       // first non-empty transcription silently discarded text-layer fields when
       // an OCR pass was only partially complete.
       const sourceText = mergeOriginalSourceText(ocrText, sample());
-      assess = assessSolve({ raw: brief, logprobs: res.logprobs, stem: sourceText, profile: prof(), sourceDataText: extractLabelledClinicalData(sourceText) });
+      assess = assessSolve({ raw: brief, logprobs: res.logprobs, stem: sourceText, profile: prof(), sourceDataText: extractLabelledClinicalData(sourceText), sourceIsDirectText: isDirectText(sourceText) });
       /* When the visual source-read stage did not run, the solve brief is only a partial model extraction—not an independent source. */
       if (!extraction) { const pb = parseBrief(brief); const t = cleanResidue([pb.data, pb.keyword, pb.concepts, ...pb.options.map((o) => o.why)].filter(Boolean).join("\n")); if (t.trim()) extraction = { sourceType: srcTypeOf(), text: t, complete: false, name: "solve-brief" }; }
       const solveBanner = makeBanner(assess, has(chips, "en") ? "en" : "ar");
@@ -190,6 +193,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
         contextText: `${ocrText}\n${briefRaw}\n${cleanExplanation}\n${cleanTricks}`,
         optionText: chosenOptionText,
         // v3.84.3 · run the calculation audit only when the question asks for a calculation or the reply shows an explicit equation (a quoted dose «X mg over Y min» is not one)
+        sourceIsDirectText: isDirectText(mergeOriginalSourceText(ocrText, sample())),
         requiresCalculation: needsCalculation({ question: mergeOriginalSourceText(ocrText, sample()), type: brief.type, calc: brief.calc, reply: `${stripOptionReviewSection(`${cleanExplanation}\n${cleanTricks}`)}\n${brief.calc || ""}` }),
       });
       const clinicalContextForGate = isPotentialClinicalContext(`${ocrText}\n${sample()}\n${briefRaw}\n${cleanExplanation}\n${cleanTricks}`);
@@ -227,16 +231,20 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
           assess.answer = "";
           assess.letters = [];
           const calculationFlags = blockingConflicts.map((c) => ({ code: c.code, msg: c.message }));
-          const calculationConcerns = blockingConflicts.map((c) => ({ code: c.code, en: c.message, ar: GENERIC_CALCULATION_CONFLICT_AR }));
+          const calculationConcerns = blockingConflicts.map((c) => ({ code: c.code, en: c.message, ar: calcConflictAr(c) }));
           assess.flags = replaceAuditItemsByMessage(assess.flags || [], calculationFlags, (item) => item.msg);
           assess.concerns = replaceAuditItemsByMessage(assess.concerns || [], calculationConcerns, (item) => item.ar || item.en);
           assess.issues = [...new Set([...(assess.issues || []), ...blockingConflicts.map((c) => c.message)])];
         }
         // A withheld formula is a notice about THAT formula: it never clears the answer, never forces LOW and never becomes a flag.
-        if (assess && withheldConflicts.length) {
-          assess.concerns = replaceAuditItemsByMessage(assess.concerns || [], [{ code: "formula-inputs-unconfirmed", en: withheldConflicts[0].message, ar: FORMULA_WITHHELD_AR }], (item) => item.ar || item.en);
-          assess.issues = [...new Set([...(assess.issues || []), ...withheldConflicts.map((c) => c.message)])];
+        // v3.84.4 · the English diagnostic goes to the debug log (and assess.issues, which is developer-only); the student sees ONE calm Arabic line, and only for a finding that matters
+        for (const c of withheldConflicts) debugLog("calc-advisory", `${c.code}: ${c.message}`);
+        const shownWithheld = withheldConflicts.filter((c) => c.severity !== "low");
+        if (assess && shownWithheld.length) {
+          const arLine = shownWithheld.some((c) => c.impact === "advisory") ? INPUTS_UNCONFIRMED_AR : FORMULA_WITHHELD_AR;
+          assess.concerns = replaceAuditItemsByMessage(assess.concerns || [], [{ code: "formula-inputs-unconfirmed", en: "some calculation inputs could not be fully confirmed from the question: double-check the numbers", ar: arLine }], (item) => item.ar || item.en);
         }
+        if (assess && withheldConflicts.length) assess.issues = [...new Set([...(assess.issues || []), ...withheldConflicts.map((c) => c.message)])];
       }
       if (safetyAudit.conflicts.length) {
         const safetyFlags = safetyAudit.conflicts.map((c) => ({ code: c.code, msg: c.message }));
@@ -264,7 +272,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
       const rx = run(cleanExplanation);
       let ex = rx.text, mismatch = false;
       if (!L && assess) { const rec = reconcileLesson(ex, assess, has(chips, "en") ? "en" : "ar"); ex = rec.text; mismatch = rec.mismatch; }
-      if (!L && audit.results.length && !audit.conflicts.length) {
+      if (!L && audit.results.length && !audit.conflicts.some(isBlockingConflict)) {   // v3.84.4 · only a PROVEN conflict hides the verified arithmetic
         const calculationSection = renderClinicalAuditForStudent(audit, has(chips, "en") ? "en" : "ar");
         if (calculationSection && !/## 🧮 (?:مراجعة الحسابات|Calculation check)/.test(ex)) {
           const answerHeading = /^##\s*(?:✅\s*)?(?:الإجابة الصح|The correct answer)\s*$/m;

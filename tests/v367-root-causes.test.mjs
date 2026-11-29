@@ -198,7 +198,7 @@ test("RC3 each formula owns only its own inputs: Winter's expected PaCO₂ needs
   assert.ok(withPaco.notes.some((n) => /within Winter's expected range/.test(n)));
 });
 
-test("RC3 tiering: an unconfirmed MAP/Winter/Fick input withholds that formula only; an unconfirmed anion-gap input blocks", () => {
+test("RC3 tiering: an unconfirmed MAP/Winter/Fick input withholds that formula only; an unconfirmed anion-gap input withholds the AG family only (v3.84.4: never blocks)", () => {
   const solver = "sbp=82 mmHg; dbp=48 mmHg; na=129 mmol/L; chloride=94 mmol/L; hco3=14 mmol/L";
   const noBp = auditClinicalCalculations({ dataText: solver, modelDataText: solver, authorityDataText: "na=129 mmol/L; chloride=94 mmol/L; hco3=14 mmol/L", requireAuthorityInputs: true, narrative: "MAP = 59.3 mmHg. Anion gap = 21.", contextText: "anion gap MAP" });
   assert.ok(noBp.results.some((r) => r.id === "ag") && !noBp.results.some((r) => r.id === "map"));
@@ -206,13 +206,16 @@ test("RC3 tiering: an unconfirmed MAP/Winter/Fick input withholds that formula o
   assert.equal(c.impact, "formula-withheld"); assert.equal(isBlockingConflict(c), false);
   assert.equal(blocksClinicalSynthesisForCalculationConflict(noBp, true), false);
   const noNa = auditClinicalCalculations({ dataText: solver, modelDataText: solver, authorityDataText: "chloride=94 mmol/L; hco3=14 mmol/L", requireAuthorityInputs: true, narrative: "Anion gap = 21.", contextText: "anion gap" });
-  assert.equal(blocksClinicalSynthesisForCalculationConflict(noNa, true), true);
+  assert.equal(blocksClinicalSynthesisForCalculationConflict(noNa, true), false);
+  assert.ok(!noNa.results.some((r) => r.id === "ag"), "no AG is shown from an unconfirmed sodium");
+  assert.ok(noNa.conflicts.every((x) => !isBlockingConflict(x)));
 });
 
-test("RC3 a source-vs-solver disagreement on ANY clinical input (not only Na/Cl/HCO₃) blocks synthesis in an acid-base case", () => {
+test("RC3 a source-vs-solver disagreement on ANY clinical input is recorded as an ADVISORY (v3.84.4): the disputed value is not used, the synthesis is not blocked", () => {
   const a = auditClinicalCalculations({ dataText: "na=129 mmol/L; chloride=94 mmol/L; hco3=14 mmol/L; paco2=55 mmHg", authorityDataText: "na=129 mmol/L; chloride=94 mmol/L; hco3=14 mmol/L; paco2=30 mmHg", secondaryDataText: ["na=129 mmol/L; chloride=94 mmol/L; hco3=14 mmol/L; paco2=30 mmHg"], modelDataText: "paco2=55 mmHg", requireAuthorityInputs: true, narrative: "Anion gap = 21", contextText: "metabolic acidosis anion gap" });
   assert.ok(codes(a).includes("extraction-paco2-mismatch"));
-  assert.equal(blocksClinicalSynthesisForCalculationConflict(a, true), true);
+  assert.equal(blocksClinicalSynthesisForCalculationConflict(a, true), false);
+  assert.ok(a.conflicts.filter((c) => c.code === "extraction-paco2-mismatch").every((c) => c.impact === "advisory"));
   assert.equal(a.conflicts.filter((c) => c.code === "extraction-paco2-mismatch").length, 1, "no duplicate finding");
 });
 
@@ -281,8 +284,9 @@ test("E2E a model that really reports AG = 129 is blocked, once, with an empty s
   assert.ok(!/Stop all nephrotoxic drugs/.test(r.finalUpdate.explanation), "no generated advice leaks into the main answer");
   assert.deepEqual(f.banner.why, [], "the blocking body lists the finding once; the banner does not repeat it");
   const body = r.finalUpdate.explanation;
-  const occurrences = body.split("the answer reports 129").length - 1;
+  const occurrences = body.split("إعادة الحساب المستقلة أعطت 21").length - 1;   // v3.84.4: the student text is Arabic, with the real numbers
   assert.equal(occurrences, 1, "the conflict is printed exactly once in the body");
+  assert.ok(!/the answer reports|independent calculation from the extracted inputs/.test(body), "no raw English diagnostic in the body");
 });
 
 test("E2E the solve-phase banner never shows a preliminary conclusion for clinical content", async () => {
@@ -306,10 +310,11 @@ test("E2E unrelated formula failure does not suppress independently verified res
   assert.equal(r.final.calculationAudit.results.find((x) => x.id === "winter")?.value, 29);
 });
 
-test("E2E a model-invented PaCO₂ that contradicts the source blocks synthesis (single finding)", async () => {
+test("E2E a model-invented PaCO₂ that contradicts the source: the SOURCE value wins, one quiet finding, nothing is blocked (v3.84.4)", async () => {
   const r = await runCase({ respond: (k) => (k === "solve" ? briefWith({ calc: "AG = 21", data: FULL_DATA.replace("PaCO₂=30", "PaCO₂=55") }) : lessonText("Measured PaCO2 55 mmHg.")) });
-  assert.equal(r.final.clinicalSynthesisBlocked, true);
-  assert.equal(r.final.calculationAudit.conflicts.filter((c) => c.code === "extraction-paco2-mismatch").length, 1);
+  assert.ok(!r.final.clinicalSynthesisBlocked, "the stem is the source of truth in direct text");
+  const found = r.final.calculationAudit.conflicts.filter((c) => /paco2/.test(c.code));
+  assert.equal(found.length, 1); assert.ok(found.every((c) => c.impact === "advisory"));
 });
 
 test("E2E missing clinical information is never invented: absent inputs produce no number", async () => {

@@ -7,6 +7,9 @@
       → Units may be missing, parenthesised or shared by a pair. A missing unit is assumed ONLY where the analyte has one physiological unit
         for that magnitude (Na/Cl/HCO₃/K mmol/L≡mEq/L, pH, PaCO₂ mmHg ≥10, Hb g/dL 2–25, creatinine mg/dL ≤15, albumin g/dL ≤6.5). Glucose, BUN, lactate… are never assumed.
    3. Sample identity. A hemolyzed potassium and a repeat non-hemolyzed potassium are different measurements (potassium_hemolyzed / potassium), not a "conflict".
+   4. (v3.84.4) NAME GUARD + UNIT GUARD. «sodium chloride 100 mL» was read as «chloride = 100 mmol/L» (the bare-number rule accepted it) and contradicted the patient's real
+      «chloride 93 mEq/L» → the whole reply was blocked. Salt / fluid / drug NAMES («sodium chloride», «potassium chloride», «calcium gluconate», «sodium bicarbonate», «magnesium sulfate» …)
+      are never analyte labels, and a number that is followed by a volume / dose / rate / route («mL, L, mg, g, units, %, mL/hr, mEq (not /L), IV, bolus») is never a blood electrolyte reading.
    Ambiguity is never resolved by guessing: a slash pair with no time cue (e.g. «creatinine 1.3/3.1») yields no values and is reported in `ambiguities`. */
 
 const NUM = "[0-9٠-٩۰-۹]+(?:[.,٫][0-9٠-٩۰-۹]+)?";
@@ -17,6 +20,19 @@ const U = {
   umol: String.raw`[µμu]mol\s*\/\s*l`, pct: String.raw`%`, mlmin: String.raw`ml\s*\/\s*min`, lmin: String.raw`l\s*\/\s*min`, mldl: String.raw`ml\s*\/\s*dl`,
   lh: String.raw`l\s*\/\s*h(?:r|our)?`, mgl: String.raw`mg\s*\/\s*l`, mosm: String.raw`mosm(?:ol)?\s*\/\s*kg`, bpm: String.raw`bpm|beats?\s*\/\s*min|\/\s*min|per\s+minute`,
 };
+
+/* v3.84.4 · blood electrolytes: a reading is mmol/L ≡ mEq/L. Anything else printed after the number is a DOSE / VOLUME / RATE / ROUTE, not a reading. */
+export const ELECTROLYTE_KEYS = new Set(["na", "potassium", "chloride", "hco3", "calcium", "magnesium"]);
+export const DOSE_TAIL = new RegExp(String.raw`^\s*(?:\(\s*)?(?:(?:ml|cc|l|liters?|litres?|mg|mcg|[µμu]g|g|gm|gms|grams?|kg|units?|u|iu|gtt|drops?|tabs?|tablets?|amps?|ampoules?|ampules?|vials?|bags?|syringes?|iv|i\.v\.|im|po|sc|sq|subq|bolus(?:es)?|infusions?|infus\w*|drips?|push|piggyback)(?![A-Za-z])|meq(?!\s*\/\s*l)(?![A-Za-z])|mmol(?!\s*\/\s*l)(?![A-Za-z])|%|percent\b|over\s+[0-9٠-٩.,]+\s*(?:min|minutes?|h|hrs?|hours?)\b|in\s+[0-9٠-٩.,]*\s*(?:ml|l|d5w|d10w?|ns|dextrose|saline|normal\s+saline|sterile\s+water|ringer\w*|lr)(?![A-Za-z]))`, "i");
+/* names of salts / fluids / compounded drugs: «sodium chloride», «potassium chloride», «calcium chloride», «calcium gluconate», «sodium bicarbonate», «magnesium sulfate» …  (never an analyte label) */
+const CATION = String.raw`(?:sodium|potassium|calcium|magnesium|ammonium|lithium|zinc|ferric|ferrous|aluminum|aluminium)`;
+const SALT = String.raw`(?:chloride|bicarbonate|bicarb|hco[3₃]|gluconate|sulfate|sulphate|acetate|lactate|phosphate|citrate|carbonate|nitroprusside|polystyrene|thiosulfate|nitrite|nitrate|hydroxide|iodide|oxybate|valproate|benzoate|fluoride|bromide|oxalate|tartrate|glycerophosphate|hypochlorite|chlorate|permanganate|selenite|zirconium|ferrocyanide)`;
+const DRUG_MODIFIER = String.raw`(?:sparing|binders?|supplement\w*|replacement|repletion|restricted|restriction|containing|free)`;
+const COMPOUND_NAME = new RegExp(String.raw`(?<![A-Za-z])${CATION}(?:[\s\-–/]+)(?:${SALT}|${DRUG_MODIFIER})(?![A-Za-z])`, "gi");
+export function compoundNameSpans(text = "") { return [...String(text || "").matchAll(COMPOUND_NAME)].map((m) => [m.index, m.index + m[0].length]); }
+/* «Na 154 mEq/L in D5W», «potassium 20 mEq/L in 1 L», «bicarbonate 150 mEq/L over 2 hours»: the unit is right but the reading is the composition of a SOLUTION */
+export const SOLUTION_TAIL = /^\s*(?:in|over|added\s+to|diluted\s+in|mixed\s+(?:in|with))\s+(?:[0-9٠-٩.,]+\s*(?:ml|l|min|minutes?|h|hrs?|hours?)(?![A-Za-z])|d5w|d10w?|ns(?![A-Za-z])|dextrose|(?:normal\s+|half[-\s]normal\s+)?saline|sterile\s+water|ringer\w*|lr(?![A-Za-z])|water)/i;
+export const isDoseTail = (after = "") => DOSE_TAIL.test(String(after || ""));
 
 /* key, labels [[source, flags]], units (regex sources), bare {unit,min,max} | null, noUnit (a pure number is the reading) */
 const A = (key, labels, units, extra = {}) => ({ key, labels, units, ...extra });
@@ -42,18 +58,18 @@ const ANALYTES = [
   A("qeff", [[String.raw`(?:delivered|effective)\s+effluent\s+flow`, "gi"], [String.raw`\bQeff\b`, "gi"]], [U.lh]),
   A("cssu", [[String.raw`target\s+unbound\s+concentration`, "gi"], [String.raw`unbound\s+Css`, "gi"], [String.raw`\bCssu\b`, "gi"]], [U.mgl]),
   A("ethanoldivisor", [[String.raw`ethanol\s+(?:conversion\s+)?divisor`, "gi"], [String.raw`ethanol\s+coefficient`, "gi"], [String.raw`\bEthanolDivisor\b`, "gi"]], [], { noUnit: true }),
-  A("na", [[String.raw`sodium`, "gi"], [String.raw`\bNa\+?(?![A-Za-z])`, "g"]], [U.mmoll, U.meql], { bare: { unit: "mmol/L", min: 90, max: 200 } }),
+  A("na", [[String.raw`sodium`, "gi"], [String.raw`\bNa\+?(?![A-Za-z])`, "g"]], [U.mmoll, U.meql], { electrolyte: true, bare: { unit: "mmol/L", min: 90, max: 200 } }),
   A("glucose", [[String.raw`glucose`, "gi"], [String.raw`blood\s+sugar`, "gi"]], [U.mgdl, U.mmoll]),
   A("bun", [[String.raw`blood\s+urea\s+nitrogen`, "gi"], [String.raw`\bBUN\b`, "gi"]], [U.mgdl, U.mmoll]),
   A("urea", [[String.raw`\burea\b`, "gi"]], [U.mgdl, U.mmoll]),
   A("measuredosm", [[String.raw`measured\s+(?:serum\s+)?osmolality`, "gi"]], [U.mosm]),
   A("ethanol", [[String.raw`ethanol`, "gi"], [String.raw`alcohol\s+level`, "gi"]], [U.mgdl]),
   A("ph", [[String.raw`\bpH\b`, "gi"]], [], { noUnit: true }),
-  A("chloride", [[String.raw`chloride`, "gi"], [String.raw`\bCl[-⁻]?(?![A-Za-z])`, "g"]], [U.mmoll, U.meql], { bare: { unit: "mmol/L", min: 60, max: 160 } }),
-  A("hco3", [[String.raw`bicarbonate`, "gi"], [String.raw`\bHCO[₃3][⁻-]?`, "gi"]], [U.mmoll, U.meql], { bare: { unit: "mmol/L", min: 3, max: 60 } }),
+  A("chloride", [[String.raw`chloride`, "gi"], [String.raw`\bCl[-⁻]?(?![A-Za-z])`, "g"]], [U.mmoll, U.meql], { electrolyte: true, bare: { unit: "mmol/L", min: 60, max: 160 } }),
+  A("hco3", [[String.raw`bicarbonate`, "gi"], [String.raw`\bHCO[₃3][⁻-]?`, "gi"]], [U.mmoll, U.meql], { electrolyte: true, bare: { unit: "mmol/L", min: 3, max: 60 } }),
   A("albumin", [[String.raw`albumin`, "gi"], [String.raw`\bAlb\b`, "gi"]], [U.gdl], { bare: { unit: "g/dL", min: 0.5, max: 6.5 } }),
   A("paco2", [[String.raw`PaCO[₂2]`, "gi"], [String.raw`arterial\s+carbon\s+dioxide`, "gi"], [String.raw`\bp(?:a)?CO[₂2]\b`, "g"]], [U.mmhg], { bare: { unit: "mmHg", min: 10, max: 150 } }),
-  A("potassium", [[String.raw`potassium`, "gi"], [String.raw`\bK\+?(?![A-Za-z])(?=\s*[:=]?\s*\(?\s*[0-9٠-٩])`, "g"]], [U.mmoll, U.meql], { bare: { unit: "mmol/L", min: 1.5, max: 12 } }),
+  A("potassium", [[String.raw`potassium`, "gi"], [String.raw`\bK\+?(?![A-Za-z])(?=\s*[:=]?\s*\(?\s*[0-9٠-٩])`, "g"]], [U.mmoll, U.meql], { electrolyte: true, bare: { unit: "mmol/L", min: 1.5, max: 12 } }),
   A("creatinine", [[String.raw`creatinine`, "gi"], [String.raw`\bS?Cr\b(?=\s*[:=]?\s*\(?\s*[0-9٠-٩])`, "g"]], [U.mgdl, U.umol], { bare: { unit: "mg/dL", min: 0.2, max: 15 } }),
   A("lactate", [[String.raw`lactate`, "gi"]], [U.mmoll]),
 ];
@@ -143,10 +159,12 @@ function readSlots(a, region) {
     rest = rest.replace(/^\s+/, "").slice(n[0].length);
     let unit = "";
     const u = a.unitRe ? a.unitRe.exec(rest) : null;
-    if (u) { unit = normUnit(u[1]); rest = rest.slice(u[0].length); }
+    if (u) { unit = normUnit(u[1]); rest = rest.slice(u[0].length); if (a.electrolyte && SOLUTION_TAIL.test(rest)) unit = "!solution"; }   // v3.84.4: the composition of an IV solution is not a blood reading
     else {
-      const any = ANY_UNIT.exec(rest);
-      if (any) { unit = `!${normUnit(any[1])}`; rest = rest.slice(any[0].length); }   // a unit that is NOT valid for this analyte
+      const dose = a.electrolyte ? DOSE_TAIL.exec(rest) : null;
+      const any = dose ? null : ANY_UNIT.exec(rest);
+      if (dose) { unit = "!dose"; rest = rest.slice(dose[0].length); }                 // v3.84.4 UNIT GUARD: «100 mL», «100 mEq», «3 %», «0.1 units/kg/hr», «20 IV» are doses / volumes, never a blood reading
+      else if (any) { unit = `!${normUnit(any[1])}`; rest = rest.slice(any[0].length); }   // a unit that is NOT valid for this analyte
     }
     // trailing cue: «at baseline», «previously», «currently», «(hemolyzed)»
     const trail = /^\s*(?:\(\s*)?((?:at\s+|on\s+)?(?:baseline|previously|prior|before|admission|presentation|currently|now|today|(?:\w+\s+){0,2}ago|h(?:a)?emoly[sz]ed|non[-\s]?h(?:a)?emoly[sz]ed|repeat(?:ed)?|contaminated|spurious)\b[^,;()\d]{0,30})\)?/i.exec(rest);
@@ -177,11 +195,13 @@ function readSlots(a, region) {
 export function extractMeasurements(text = "") {
   // markdown emphasis («**Sodium:** 129») is blanked with SAME-LENGTH spaces so every offset (site tags, headings) stays valid
   const src = String(text || "").replace(/\*\*|__/g, "  ").replace(/[`$]/g, " ");
-  const labels = labelMatches(src);
+  const names = compoundNameSpans(src);                                  // v3.84.4 NAME GUARD: salt / fluid / drug names are not analyte labels
+  const labels = labelMatches(src).filter((l) => !names.some(([s, e]) => l.start < e && l.end > s));
   const measurements = [], ambiguities = [];
   for (let i = 0; i < labels.length; i++) {
     const L = labels[i], a = L.a;
-    const regionEnd = Math.min(sentenceEnd(src, L.end, 180), labels[i + 1] ? labels[i + 1].start : src.length);
+    const nextName = names.find(([s]) => s >= L.end);                    // a reading never runs into the name of a fluid / drug that follows it
+    const regionEnd = Math.min(sentenceEnd(src, L.end, 180), labels[i + 1] ? labels[i + 1].start : src.length, nextName ? nextName[0] : src.length);
     const region = src.slice(L.end, regionEnd);
     if (a.composite) {
       const m = /^\s*(?:\(\s*[^()0-9]{0,25}\)\s*)?(?:[:=|]|was|is|of|at)?\s*(\d{2,3})\s*\/\s*(\d{2,3})\s*(mm\s*\/?\s*hg)?/i.exec(region);

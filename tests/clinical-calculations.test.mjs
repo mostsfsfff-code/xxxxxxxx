@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
+import { isBlockingConflict, renderClinicalAuditForStudent,
   auditClinicalCalculations,
   parseClinicalData,
   parseClinicalDataDiagnostics,
@@ -592,15 +592,16 @@ test("model-reported anion gap 129 is caught against the independent 21 / correc
   assert.match(rendered, /reports 129 mmol\/L/);
 });
 
-test("an unsupported anion-gap number without Na, chloride and bicarbonate is flagged and blocks a clinical open case", () => {
+test("an unsupported anion-gap number without Na, chloride and bicarbonate is flagged as an ADVISORY (v3.84.4: missing inputs never block the reply)", () => {
   const audit = auditClinicalCalculations({
     dataText: "Albumin=2.6 g/dL",
     modelDataText: "Albumin=2.6 g/dL",
     contextText: "Open-ended clinical case: anion gap and metabolic acidosis",
     narrative: "The anion gap is 129 mmol/L.",
   });
-  assert.ok(audit.conflicts.some((x) => x.code === "ag-without-inputs"));
-  assert.equal(blocksClinicalSynthesisForCalculationConflict(audit, true), true);
+  const c = audit.conflicts.find((x) => x.code === "ag-without-inputs");
+  assert.ok(c && c.impact === "advisory");
+  assert.equal(blocksClinicalSynthesisForCalculationConflict(audit, true), false);
 });
 
 test("pre-generation calculation handoff supplies deterministic AG before lesson generation", () => {
@@ -776,7 +777,8 @@ test("numeric SVR claims require CVP and CO, but do not invent Fick prerequisite
   assert.match(provenance.message, /cvp, co/);
   assert.doesNotMatch(provenance.message, /vo2|sao2|pao2|svo2|pvo2/i);
   assert.ok(audit.results.some((r) => r.id === "ag"), "unrelated acid-base arithmetic remains available");
-  const studentAudit = renderClinicalCalculationConflictForStudent(audit, "en");
+  assert.equal(audit.conflicts.some(isBlockingConflict), false, "an unconfirmed SVR input withholds SVR only");
+  const studentAudit = renderClinicalAuditForStudent(audit, "en");
   assert.match(studentAudit, /Anion gap: 21 mmol\/L/, "verified acid-base math stays visible while the unverified SVR result is withheld");
   assert.doesNotMatch(studentAudit, /SVR: 900/);
 });

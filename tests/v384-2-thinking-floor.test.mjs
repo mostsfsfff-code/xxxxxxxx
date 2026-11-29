@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import * as R from "../src/lib/router.js";
 import * as Q from "../src/lib/quota.js";
 import * as Ring from "../src/lib/keyring.js";
@@ -61,11 +62,11 @@ const levelsSent = () => log.map((l) => l.body.generationConfig?.thinkingConfig?
 
 /* ═════════ 1 · "low" and "minimal" can never go out ═════════ */
 test("1a · the SOURCE has no «low» / «minimal» thinking level anywhere (specs, defaults, literals) and no thinking budget under 1024", () => {
-  const files = []; (function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.(js|jsx|mjs|cjs)$/.test(e.name)) files.push(p); } })(new URL("../src", import.meta.url).pathname);
+  const files = []; (function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.(js|jsx|mjs|cjs)$/.test(e.name)) files.push(p); } })(fileURLToPath(new URL("../src", import.meta.url)));
   assert.ok(files.length > 30);
   const bad = [];
   for (const f of files) {
-    if (/\/models\.js$/.test(f)) continue;                                              // the one place that NAMES the banned levels in order to refuse them
+    if (path.basename(f) === "models.js") continue;                                              // the one place that NAMES the banned levels in order to refuse them
     const src = fs.readFileSync(f, "utf8");
     for (const m of src.matchAll(/levels:\s*\[([^\]]*)\]/g)) if (/["'](?:low|minimal)["']/.test(m[1])) bad.push(`${path.basename(f)}: levels [${m[1]}]`);
     for (const m of src.matchAll(/levels:\s*\[[^\]]*\],\s*budget:\s*(\d+)/g)) if (+m[1] < M.MIN_BUDGET) bad.push(`${path.basename(f)}: budget ${m[1]}`);

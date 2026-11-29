@@ -123,6 +123,41 @@ export function mergeReason(why, ar) {
   return rest ? `${why} — ${rest}` : why;
 }
 
+/* ───────── v3.84.7 · «✅ الإجابة الصح»: ONE English line, then ONE Arabic line ─────────
+   ROOT CAUSE (salicylate break test): the reason arrived as «EN — AR — EN — AR — EN» in ONE bullet: the Arabic reason, then its English translation, twice. mergeReason only removed an exact
+   copy of the short English sentence, and the join with « — » stacked whatever was left. Now every piece (split at « — » and at sentence ends) is classified Arabic / English, near-duplicates are dropped
+   (same words, or one inside the other), and the survivors go on TWO lines: all the English first, all the Arabic after. */
+const AR_L = /[\u0621-\u064A]/;
+const tok = (x) => String(x || "").replace(/\*\*/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
+function nearDup(a, b) {
+  const A = new Set(tok(a)), B = new Set(tok(b));
+  if (!A.size || !B.size) return false;
+  let c = 0; for (const w of A) if (B.has(w)) c++;
+  const small = Math.min(A.size, B.size);
+  if (small >= 4 && c / small >= 0.9) return true;                  // one is (almost) inside the other
+  return c / (A.size + B.size - c) >= 0.8;                          // or they are the same words
+}
+export function reasonPieces(text) {
+  const raw = String(text || "").split(/\s+[—–]\s+|(?<=[.!?؟])\s+(?=[A-Z\u0621-\u064A*"«(\d])/).map((x) => x.trim()).filter(Boolean);
+  const out = [];
+  for (const p of raw) {                                           // a fragment of fewer than 3 Latin words and no Arabic («QRS complex») belongs to the piece before it
+    const ar = AR_L.test(p);
+    if (!ar && out.length && (p.match(/[A-Za-z][A-Za-z'’-]*/g) || []).length < 3) { out[out.length - 1].text += ` ${p}`; continue; }
+    out.push({ k: ar ? "ar" : "en", text: p });
+  }
+  return out;
+}
+export function splitReason(why, ar) {
+  const kept = { en: [], ar: [] };
+  for (const piece of [...reasonPieces(why), ...reasonPieces(ar)]) {
+    const list = kept[piece.k];
+    const i = list.findIndex((x) => nearDup(x, piece.text));
+    if (i < 0) list.push(piece.text);
+    else if (tok(piece.text).length > tok(list[i]).length) list[i] = piece.text;     // the longer copy wins
+  }
+  return { en: kept.en.join(" ").trim(), ar: kept.ar.join(" ").trim() };
+}
+
 
 /* v3.84.5 · OPTION HYDRATION. In «كل اختيار لوحده» the model re-types each option inside **A) …**; that retyping is where «mL» vanished and a dose changed.
    The text inside the bold is replaced by the LITERAL option text of the source (stem-split.js optionTexts); the verdict, the Arabic reason and the quote line stay the model's.
@@ -145,10 +180,11 @@ export function composeLesson(out, H, { tier = "medium", stem = "" } = {}) {
   const view = { ...out, options: optionsText, steps: numberLines(cleanField(out.steps)) };
   const part = (heading, key) => { const t = key === "options" ? optionsText.trim() : cleanField(view[key]); return t ? `${heading}\n${t}` : ""; };
   const why = cleanField(out.short_rationale), ar = cleanField(out.why_ar).replace(/\s*\n\s*/g, " ");
-  const reason = mergeReason(why, ar);                                               // English reason — the same reason in Arabic, on ONE line (the English is never shown twice)
+  const rs = splitReason(why, ar);                                                   // v3.84.7 · one English line, then one Arabic line: no « — » stack, no sentence twice
+  const reasonLines = [rs.en, rs.ar].filter(Boolean);
   const answer = !raw ? "" : letters.length
-    ? `${H.answer}\n- **${letters.join(", ")})**${reason ? ` ${reason}` : ""}`
-    : `${H.answer}\n- **${raw}**${reason ? `\n- ${reason}` : ""}`;
+    ? `${H.answer}\n- **${letters.join(", ")})**${reasonLines.length ? ` ${reasonLines[0]}` : ""}${reasonLines[1] ? `\n${reasonLines[1]}` : ""}`
+    : `${H.answer}\n- **${raw}**${reasonLines[0] ? `\n- ${reasonLines[0]}` : ""}${reasonLines[1] ? `\n${reasonLines[1]}` : ""}`;
   const explanation = [part(H.ask, "ask"), part(H.decode, "decode"), part(H.basics, "basics"), part(H.steps, "steps"), part(H.options, "options"), answer, part(H.vary, "vary"), part(H.memo, "memo")].filter(Boolean).join("\n\n");
   return { explanation, tricks: gateTricks(out.tricks, !!out.memo, { stem }), options: optionsText, memoShown: !!out.memo };
 }

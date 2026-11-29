@@ -203,10 +203,10 @@ test("4d · THROUGH createAnalysis: an all-English reply earns ONE rewrite and t
   } finally { C.FLAGS.oneCall = false; }
 });
 
-test("4e · the answer section: English reason — Arabic reason on one line; the preliminary card gets the Arabic too", async () => {
+test("4e · the answer section: the English reason on one line, the Arabic reason on the next (v3.84.7: no « — » join); the preliminary card gets the Arabic too", async () => {
   const H = headingsFor([]);
   const ex = CK.composeLesson(reply(), H).explanation;
-  assert.ok(ex.includes(`${H.answer}\n- **B)** Methemoglobinemia is treated with methylene blue. — الـ Methemoglobinemia بتتعالج بالـ methylene blue`));
+  assert.ok(ex.includes(`${H.answer}\n- **B)** Methemoglobinemia is treated with methylene blue.\nالـ Methemoglobinemia بتتعالج بالـ methylene blue`));
   C.FLAGS.oneCall = true;
   try {
     const key = fresh(); behaviour["gemini-3.5-flash-lite"] = (b) => (b.generationConfig.responseSchema ? { reply: reply({ options: "- **A) a** — x\n- **B) b** — y" }) } : { reply: "{}" });

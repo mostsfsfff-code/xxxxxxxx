@@ -739,6 +739,8 @@ function ecgRows() {
     { bad: "إس تي", fix: "ST", re: `${NAME.S}${sep}${NAME.T}` },
     { bad: "بي آر", fix: "PR", re: `${NAME.P}${sep}${NAME.R}` },
   ];
+  /* v3.84.7 · «بي اتش / بي إتش / البي اتش» → pH (the Latin symbol is then an English LTR island: rich.jsx puts every Latin run in <bdi dir="ltr">) */
+  rows.push({ bad: "بي اتش", fix: "pH", re: `(?:ال)?${NAME.P}${sep}[اأإآ]تش` });
   for (const X of Object.keys(NAME)) {
     rows.push({ bad: `موجات ${X}`, fix: `${X} waves`, re: `موجات\\s*(?:${NAME[X]})` });
     rows.push({ bad: `موجة ${X}`, fix: `${X} wave`, re: `موج[ةه]\\s*(?:${NAME[X]})` });
@@ -761,6 +763,8 @@ export const BAD_FIXES = [
   { bad: "تاريخ مريض", fix: "تاريخ مرضي" },
   { bad: "أزرقاق", fix: "ازرقاق", re: "[أإ]زرقاق" },                              // strict: the correct «ازرقاق» must NOT match (no loose ا/أ here)
   { bad: "جهاز تحليل الدم المؤكسد", fix: "Co-oximetry" },
+  /* v3.84.7 */
+  { bad: "المعمعوية", fix: "المعوية" }, { bad: "معمعوية", fix: "معوية" }, { bad: "المعمعوي", fix: "المعوي" }, { bad: "معمعوي", fix: "معوي" },
   ...ecgRows(),
 ];
 const looseAr = (phrase) => String(phrase).trim().split(/\s+/).map((w) => esc(w).replace(/[اأإآ]/g, "[اأإآ]").replace(/[يى]/g, "[يى]")).join("\\s+");

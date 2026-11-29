@@ -73,7 +73,8 @@ export function untangleLine(line) {
   const big = runs.filter((r) => r.n >= BIG[r.k]);
   if (big.length < 3) return [line];                       // at most one switch of language between two big runs: the screen already lays that out
   /* group the runs into consecutive pairs: "first run — second run", each pair on its own line (the same marker), nothing dropped */
-  const pieces = runs.map((r) => r.text.trim()).filter(Boolean);
+  const seenPiece = new Set();                              // v3.84.7 · a piece that repeats an earlier one word for word is dropped (the stacked «AR — EN — AR — EN» of one reason)
+  const pieces = runs.map((r) => r.text.trim()).filter(Boolean).filter((x) => { const k = x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(); if (k.length < 12) return true; if (seenPiece.has(k)) return false; seenPiece.add(k); return true; });
   const out = [];
   for (let i = 0; i < pieces.length; i += 2) {
     const pair = pieces.slice(i, i + 2);

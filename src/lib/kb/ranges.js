@@ -11,6 +11,24 @@ const UNITS = "mmol\\/L|mEq\\/L|g\\/dL|g\\/L|mg\\/dL|µmol\\/L|umol\\/L|μmol\\/
 const VAL = new RegExp(`(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:[.,]\\d+)?)\\s*(${UNITS})`, "i");
 const numOf = (s) => (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s) ? parseFloat(s.replace(/,/g, "")) : parseFloat(s.replace(",", ".")));
 const BARE = /\b(?:ph|inr|potassium|sodium|k\+|na\+)\s*(?:is|was|of|=|:|level of|level is|at|came back at)?\s*(\d+(?:\.\d+)?)(?![\d.]*\s*(?:meq|mmol|mg|%|mcg|g\/|units|ml|l\b))/i;
+
+/* v3.84.7 · chemical SYMBOLS as written in a DATA line («Na=138 mmol/L; Cl=114 mmol/L; K=2.8 mmol/L»). ROOT CAUSE: aliases are matched in their normalised form and an alias shorter than 2 letters
+   is dropped (so «K» never matched), and «Na+» / «Cl-» lose their charge sign in normalisation: only the long names («potassium», «chloride») produced a range card.
+   A symbol counts ONLY when it stands right in front of the value (optional charge, optional «= : is of at»), case-sensitive and with letter boundaries, so «K» inside «Kidney», «Ca» inside «Cardiac»,
+   «Cr» inside «Cranial» or «Alb» inside «Albuterol» can never fire. */
+const SYMBOLS = {
+  "rng.potassium": ["K", "K+"], "rng.sodium": ["Na", "Na+"], "rng.chloride": ["Cl", "Cl-", "Cl−"],
+  "rng.calcium": ["Ca", "Ca2+"], "rng.magnesium": ["Mg", "Mg2+"], "rng.glucose-fasting": ["Glu"],
+  "rng.creatinine": ["Cr", "SCr"], "rng.albumin": ["Alb"],
+};
+const IONIZED = new Set(["Ca2+"]);                                    // «Ca2+» is usually the IONIZED fraction (about 1.1–1.3 mmol/L): it is never judged against the TOTAL calcium range unless the value is on the total scale
+const LB = "(?<![A-Za-z0-9\\u0621-\\u064A])";
+const symEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const SYM_RX = new Map(Object.entries(SYMBOLS).map(([id, list]) => [id, list.map((x) => ({ x, rx: new RegExp(`${LB}${symEsc(x)}\\s*(?:=|:|≈|~|is|was|of|at|level)?\\s*$`) }))]));
+const symbolBefore = (id, text, at) => { const pre = text.slice(Math.max(0, at - 16), at); const hit = (SYM_RX.get(id) || []).find((s) => s.rx.test(pre)); return hit ? hit.x : null; };
+export const symbolFactIds = () => [...SYM_RX.keys()];
+/* a unit-less value written «K=2.8» / «Na: 138» (the sign is mandatory so a bare «K 5» in prose is not read as a lab) */
+const BARE_SYM = new RegExp(`${LB}(K\\+?|Na\\+?)\\s*(?:=|:)\\s*(\\d+(?:\\.\\d+)?)(?![\\d.]*\\s*(?:meq|mmol|mg|%|mcg|g\\/|units|ml|l\\b))`);
 const SEX_M = /\b(?:man|men|male|boy|gentleman)\b|رجل|ذكر|راجل|ولد/i;
 const SEX_F = /\b(?:woman|women|female|girl|lady|pregnant)\b|امرأة|امراة|سيدة|أنثى|انثى|ست\b|بنت|حامل/i;
 const AGE = /(\d{1,3})\s*[- ]?\s*(?:year|yr|y\/o|yo|سنة|سنه|عام)|\b(newborn|neonate|infant|toddler|child|pediatric|adolescent)\b|\b(adult)\b|(طفل|رضيع|حديث الولادة)/i;
@@ -45,15 +63,23 @@ const hasAlias = (f, t) => {
 /* → null | { analyte, value, unit, valueSi, candidates:[{stratum, status, range}], statuses:Set, claim, noStratum, varies, fact } */
 export function rangeInfo(sentence, patient, profile) {
   if (!/\d/.test(sentence)) return null;                        // a value needs a digit: most sentences stop here
-  let m = VAL.exec(sentence), bare = false;
-  if (!m) { const bm = BARE.exec(sentence); if (!bm) return null; m = [bm[0], bm[1], ""]; bare = true; }
+  let m = VAL.exec(sentence), bare = false, symId = null;
+  if (!m) {
+    const bm = BARE.exec(sentence);
+    if (bm) { m = [bm[0], bm[1], ""]; bare = true; }
+    else { const sm = BARE_SYM.exec(sentence); if (!sm) return null; m = [sm[0], sm[2], ""]; bare = true; m.index = sm.index + sm[0].length - sm[2].length; }
+  }
   const p = patient || patientOf(sentence);
-  for (const f of loadedFacts()) {
-    if (f.kind !== "range" || !inScope(f, profile) || !hasAlias(f, sentence)) continue;
+  const bySymbol = new Map();                                    // fact id → the symbol written right before the value
+  if (m.index != null) for (const id of SYM_RX.keys()) { const sy = symbolBefore(id, sentence, m.index); if (sy) bySymbol.set(id, sy); }
+  const facts = loadedFacts(), ordered = bySymbol.size ? [...facts.filter((f) => bySymbol.has(f.id)), ...facts.filter((f) => !bySymbol.has(f.id))] : facts;
+  for (const f of ordered) {
+    if (f.kind !== "range" || !inScope(f, profile) || !(bySymbol.has(f.id) || hasAlias(f, sentence))) continue;
     if (bare && !f.data.bareOk) continue;                        // only the few analytes that are written without a unit (pH, INR, K, Na)
     const value = numOf(m[1]);
     const si = bare ? value : toSi(value, m[2], f);
     if (si == null) continue;
+    if (bySymbol.has(f.id) && IONIZED.has(bySymbol.get(f.id)) && si < f.data.strata[0].low * 0.85) continue;   // «Ca2+ 1.2 mmol/L» is an ionized value, not a low total calcium
     if (bare && (si < f.data.strata[0].low * 0.2 || si > f.data.strata[0].high * 5)) continue;     // not a plausible value of this analyte: ignore
     const strata = f.data.strata.filter((s) => (s.sex === "any" || p.sex === "any" || s.sex === p.sex) && (p.age == null || (p.age >= s.ageMin && p.age <= s.ageMax)));
     let claim = CLAIM.normal.test(sentence) ? "normal" : CLAIM.low.test(sentence) ? "low" : CLAIM.high.test(sentence) ? "high" : null;

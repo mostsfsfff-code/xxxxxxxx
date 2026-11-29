@@ -11,6 +11,7 @@ import { fixText, snippetOf } from "../lib/text.js";
 import { store } from "../lib/storage.js";
 import { stampShort } from "../lib/time.js";
 
+import { cardTitle } from "../lib/cardtitle.js";
 const fmtDate = (ts) => { try { return new Date(ts).toLocaleDateString("ar-EG", { day: "numeric", month: "short" }); } catch (e) { return ""; } };
 
 /* a collapsible card, same look as the result sections of a question */
@@ -135,7 +136,7 @@ export default function TopicScreen({ topic, questions, apiKey, onNeedKey, onOpe
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(q.id); } }}>
       <span className="qthumb">{q.thumb ? <img src={q.thumb} alt="" loading="lazy" /> : <Icon name={q.kind === "lesson" ? "bookOpen" : "fileText"} size={26} />}</span>
       <span className="qbody">
-        <h3 dir="auto"><i className="trow-n">{n}</i> {q.title}</h3>
+        <h3 dir="auto"><i className="trow-n">{n}</i> {cardTitle(q)}</h3>
         <span className="snip" dir="auto">{snippetOf(q)}</span>
         <span className="qfoot">
           {q.kind === "lesson" && <span className="pill pill-lesson" style={{ padding: "1px 10px" }}>شرح 📖</span>}

@@ -1,3 +1,12 @@
+## v3.84.5 — architectural clean-up of the screen layer (5 recurring cosmetic faults, fixed at the root; the analysis engine is untouched)
+
+1. **The footer version is injected**: `vite.config.js` defines `__APP_VERSION__` from `package.json`; `lib/version.js` exposes it (a safe `dev` outside Vite) and the footer renders `versionLabel()`. The hand-typed «v3.77» is gone; package.json / lock = 3.84.5.
+2. **Option hydration**: in «كل اختيار لوحده» the text inside **A) …** is replaced by the LITERAL option text of the source (`stem-split.js optionTexts` → `one-call-check.js hydrateOptions`, used by `composeLesson`). Units («mL») and doses can no longer be dropped or changed by the model; the verdict, the Arabic reason and the ✅ / ❌ (put by code) are unchanged. A letter the source does not have, or a source with no options, is left as written.
+3. **BiDi isolation + whole list items**: `emphasis.js LATIN_RUN` now keeps «38.5 °C», «5 μg/kg/min», «V2–V4», «α-blocker» as ONE `<bdi dir="ltr">` island (CSS `unicode-bidi: isolate`). `lib/blocks.js` (parseBlocks moved out of rich.jsx): a wrapped numbered step is ONE step (line breaks → one space), a bullet with an open bracket takes its continuation, and every opened-but-never-closed bracket in a list item is closed.
+4. **Card titles**: `lib/cardtitle.js`. A saved question has no transcript, so its title came from the first bullet of «السؤال بيسأل عن إيه؟» (type + what the examiner wants). The title is now the SUBJECT (the 2nd bullet = `exam_topic`, saved as `exam_topic` + `titleAuto`), with a fallback that strips «MCQ», «Multiple choice question», «and what the examiner wants» and the template labels. A title the student typed is never replaced. The «0 كلمة» badge is hidden.
+5. **Arabic stability**: the lesson temperature is 0.2 (`gemini.js tempFor`, 2.x models only — Gemini 3 and the one-call request still carry no sampling parameter, enforced by `lintBody`), and `nursing-dict.js normalizeEcgTerms` / `fixBadForms` turn «كيو-آر-إس» → QRS, «موجة بي» → P wave, «موجات تي» → T waves (+ QT / ST / PR) deterministically.
+- Tests: `tests/v384-5-cleanup.test.mjs` (20). `npm test` 752 / 752 · `npm run build` OK.
+
 ## v3.84.4 — DKA item: no phantom conflict, no blanket block, no raw English on screen (4 root causes)
 
 The DKA question with IV fluids in its options blocked the whole reply and cost 53 s: «3% hypertonic sodium chloride 100 mL» was read as «chloride = 100 mmol/L», contradicted the patient's «chloride 93 mEq/L», and every later gate escalated.

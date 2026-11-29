@@ -68,3 +68,36 @@ export function splitStemAndOptions(text = "") {
 
 /* the patient-facing part of a source: what every extractor of readings / vital signs / doses-as-facts must read */
 export const stemOf = (text = "") => splitStemAndOptions(text).stem;
+
+
+/* v3.84.5 · OPTION HYDRATION source: the LITERAL text of every answer option, as the student's source printed it.
+   optionTexts(text) → { A: "3% hypertonic sodium chloride 100 mL bolus", B: "…" }
+   The model re-writes the options inside «كل اختيار لوحده» and sometimes drops a unit («mL») or changes a dose; the printed text is the only authority, so the screen shows THIS.
+   · wrapped continuation lines are joined with ONE space · the marker («A)», «B.», «(C)», «**D)**») is not part of the text · a one-line list («A) x B) y C) z») is split at its markers */
+export function optionTexts(text = "") {
+  const { options } = splitStemAndOptions(text);
+  const out = {};
+  if (!options) return out;
+  const tidy = (s) => String(s).replace(/\*\*/g, "").replace(/\s*\n\s*/g, " ").replace(/\s{2,}/g, " ").trim();
+  const lines = options.split("\n").filter((l) => l.trim() && !HEADING.test(l));
+  if (lines.length === 1) {                                                              // «A) … B) … C) …» on one line
+    const line = lines[0];
+    const marks = [];
+    let want = "A";
+    for (const m of line.matchAll(/(?:^|\s)\(?([A-H])[).](?=\s|\*)/g)) {
+      if (m[1] !== want) continue;
+      marks.push({ L: m[1], at: m.index, end: m.index + m[0].length });
+      want = String.fromCharCode(want.charCodeAt(0) + 1);
+    }
+    marks.forEach((k, i) => { const t = tidy(line.slice(k.end, i + 1 < marks.length ? marks[i + 1].at : undefined)); if (t && !(k.L in out)) out[k.L] = t; });
+    return out;
+  }
+  let cur = "";
+  for (const line of lines) {
+    const m = MARK.exec(line);
+    if (m) { cur = m[1]; if (!(cur in out)) out[cur] = tidy(line.slice(m[0].length)); else cur = ""; continue; }
+    if (cur) out[cur] = tidy(`${out[cur]} ${line}`);
+  }
+  for (const k of Object.keys(out)) if (!out[k]) delete out[k];
+  return out;
+}

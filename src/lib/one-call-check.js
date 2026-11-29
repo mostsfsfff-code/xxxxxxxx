@@ -7,6 +7,7 @@
 import { fixBadForms, hasBadForm } from "./nursing-dict.js";
 import { stripLangTag } from "./text.js";
 import { STD_ACR } from "./accuracy.js";
+import { optionTexts } from "./stem-split.js";
 
 const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 export const normDigits = (s) => String(s || "").replace(/[٠-٩]/g, (d) => AR_DIGITS.indexOf(d)).replace(/٫/g, ".").replace(/٬/g, "").replace(/(\d),(?=\d{3}(?!\d))/g, "$1");   // 25,000 → 25000
@@ -122,10 +123,25 @@ export function mergeReason(why, ar) {
   return rest ? `${why} — ${rest}` : why;
 }
 
+
+/* v3.84.5 · OPTION HYDRATION. In «كل اختيار لوحده» the model re-types each option inside **A) …**; that retyping is where «mL» vanished and a dose changed.
+   The text inside the bold is replaced by the LITERAL option text of the source (stem-split.js optionTexts); the verdict, the Arabic reason and the quote line stay the model's.
+   A line whose letter is not an option of the source, or a source with no options, is left exactly as written. */
+const HYDRATE_LINE = /^(\s*(?:>\s*|[-•]\s+|\*(?!\*)\s+)?)\*\*\s*([A-H])\s*([).:])\s*([^*]*?)\s*\*\*([\s\S]*)$/;
+export function hydrateOptions(optionsText, source) {
+  const src = optionTexts(source);
+  if (!Object.keys(src).length) return String(optionsText == null ? "" : optionsText);
+  return String(optionsText == null ? "" : optionsText).split("\n").map((line) => {
+    const m = HYDRATE_LINE.exec(line);
+    if (!m || !(m[2] in src)) return line;
+    return `${m[1]}**${m[2]}${m[3]} ${src[m[2]].replace(/\*+/g, "")}**${m[5]}`;
+  }).join("\n");
+}
+
 export function composeLesson(out, H, { tier = "medium", stem = "" } = {}) {
   out = { ...out, memo: gateMemo(out, tier, { stem }) };
   const raw = cleanField(out.answer_letter), letters = answerLetters(raw);
-  const optionsText = markOptions(cleanField(out.options), letters);                  // ✅ / ❌ put by code from answer_letter
+  const optionsText = markOptions(hydrateOptions(cleanField(out.options), stem), letters);   // the option text is the source's own (v3.84.5) · ✅ / ❌ put by code from answer_letter
   const view = { ...out, options: optionsText, steps: numberLines(cleanField(out.steps)) };
   const part = (heading, key) => { const t = key === "options" ? optionsText.trim() : cleanField(view[key]); return t ? `${heading}\n${t}` : ""; };
   const why = cleanField(out.short_rationale), ar = cleanField(out.why_ar).replace(/\s*\n\s*/g, " ");

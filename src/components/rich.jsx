@@ -4,6 +4,7 @@ import { hasArabic, wordLines, parseWord } from "../lib/parse.js";
 import { speak, warm, cycleSpeed, useSpeechState, useSpeed } from "../lib/speech.js";
 import { fixText } from "../lib/text.js";
 import { layout, dirFor, splitMixed } from "../lib/emphasis.js";
+import { parseBlocks } from "../lib/blocks.js";
 import { useLinks, findLinked, titleOf } from "../lib/linkctx.js";
 import { useVocab, setLevel, removeWord, vocabKey } from "../lib/vocab.js";
 
@@ -124,24 +125,6 @@ export function Mixed({ text, as: Tag = "span", className }) {
 /* ───────── rich text (explanation + tricks) ───────── */
 
 const dirOf = dirFor;
-
-function parseBlocks(text) {
-  const out = [];
-  fixText(text || "").split("\n").map((l) => l.trim()).filter(Boolean).forEach((l) => {
-    let m;
-    if ((m = l.match(/^#{1,3}\s+(.*)$/))) out.push({ t: "h", s: m[1] });
-    else if ((m = l.match(/^[-•*]\s+(.*)$/))) {
-      const ok = /✅/.test(m[1]), no = /❌/.test(m[1]);
-      out.push({ t: "li", s: m[1], v: ok && !no ? "ok" : no && !ok ? "no" : null });
-    }
-    else if ((m = l.match(/^(\d{1,2})[.)]\s+(.*)$/))) out.push({ t: "num", n: m[1], s: m[2] });
-    else if ((m = l.match(/^>\s?(.*)$/))) out.push({ t: "quote", s: m[1] });
-    else if (/^💡/.test(l)) out.push({ t: "tip", s: l });
-    else if (out.length && out[out.length - 1].t === "quote" && hasArabic(l)) out.push({ t: "trans", s: l });
-    else out.push({ t: "p", s: l });
-  });
-  return out;
-}
 
 /* a bullet written as  Term — meaning — meaning  is shown as a short title line + one line per part (easier to scan, no long mixed Arabic/English line) */
 function splitLi(s) {

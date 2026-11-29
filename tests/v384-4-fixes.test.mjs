@@ -313,9 +313,10 @@ test("9c · THROUGH createAnalysis: a model that reports a WRONG anion gap (20) 
 });
 
 /* ═════════ 10 · version ═════════ */
-test("10 · the package is v3.84.4 (package.json and the lock file agree)", () => {
+test("10 · the package is v3.84.4 or later (package.json and the lock file agree; the newest release pins its own number)", () => {
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const lock = JSON.parse(fs.readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"));
-  assert.equal(pkg.version, "3.84.4"); assert.equal(lock.version, "3.84.4"); assert.equal(lock.packages[""].version, "3.84.4");
+  const patch = (v) => Number(String(v).split(".")[2]);
+  assert.ok(pkg.version.startsWith("3.84.") && patch(pkg.version) >= 4); assert.equal(lock.version, pkg.version); assert.equal(lock.packages[""].version, pkg.version);
   assert.ok(/v384-4-fixes\.test\.mjs/.test(pkg.scripts.test), "the new test file is part of npm test");
 });

@@ -32,6 +32,8 @@ import { hideSplash } from "./lib/splash.js";
 import { LinkCtx, LINK_HL_MS } from "./lib/linkctx.js";
 import { clearFlash } from "./lib/highlight.js";
 
+import { versionLabel } from "./lib/version.js";
+import { titleFrom, examTopicOf, isAutoTitle } from "./lib/cardtitle.js";
 const AI_CTX = { kind: "global", question: "", explanation: "" };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
@@ -49,11 +51,6 @@ const lessonTitle = (text) => {
     .find((l) => l && !/^(📖|🗂|⏱|المادة بتتكلم|أهم الأجزاء|نوع المادة|What is this|Main parts|Type of)/u.test(l));
   return line ? (line.length > 60 ? line.slice(0, 58) + "…" : line) : "شرح جديد";
 };
-const titleFrom = (text) => {
-  const first = (text || "").split("\n").map((l) => l.trim()).find(Boolean) || "";
-  if (!first) return "سؤال بدون عنوان";
-  return first.length > 56 ? first.slice(0, 54).trimEnd() + "…" : first;
-};
 
 /* Signature. Fixed in the bottom-left corner, never takes a click, never moves or resizes anything (pointer-events:none, out of the layout flow). */
 function Credit() {
@@ -61,7 +58,7 @@ function Credit() {
     <div className="credit" role="note" aria-label="BY / MOSTAFA HAMMAD WITH AI" dir="ltr">
       <span className="credit-dim">BY /</span>
       <b>MOSTAFA HAMMAD</b>
-      <span className="credit-dim">WITH AI · v3.77</span>
+      <span className="credit-dim">WITH AI · {versionLabel()}</span>
     </div>
   );
 }
@@ -261,8 +258,12 @@ export default function App({ boot }) {
         thumb = null;
       }
     }
+    /* v3.84.5 · a title the student typed is kept as typed; an auto title is the SUBJECT of the question (exam_topic), not the «MCQ … what the examiner wants» line */
+    const typedTitle = title.trim();
+    const examTopic = kind === "lesson" ? "" : examTopicOf(result.explanation);
+    const titleAuto = !typedTitle || (!!existing && typedTitle === existing.title && isAutoTitle(existing));
     const q = {
-      id, kind: kind || "question", title: title.trim() || (kind === "lesson" ? lessonTitle(result.original_question_text) : titleFrom(result.original_question_text || bodyLine(result.explanation))), ...result, instructions, chips,
+      id, kind: kind || "question", title: typedTitle || (kind === "lesson" ? lessonTitle(result.original_question_text) : (titleFrom(result.original_question_text || examTopic || bodyLine(result.explanation)))), titleAuto, ...(examTopic ? { exam_topic: examTopic } : {}), ...result, instructions, chips,
       thumb, createdAt: existing?.createdAt || now, updatedAt: now,
     };
     const prevQ = qRef.current;

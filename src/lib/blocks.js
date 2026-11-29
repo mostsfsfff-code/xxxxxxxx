@@ -1,0 +1,53 @@
+/* ───────────── lib/blocks.js · the explanation text → blocks, with whole list items (v3.84.5) ─────────────
+   ROOT CAUSE of the split steps / the lonely closing bracket: parseBlocks cut the text line by line. A numbered step the model wrapped over two lines became a step + an orphan
+   paragraph, and a bracket opened in one line and never closed turned the whole line's bidi order inside out («)dysreflexia» pushed to the far left).
+   · a plain line that follows a numbered item with no blank line between is a CONTINUATION of that item (a bullet too, when its brackets are still open)
+   · every numbered / bullet item is normalised: any line break inside it becomes ONE space, runs of spaces collapse, and a bracket that was opened and never closed is closed */
+import { fixText } from "./text.js";
+import { hasArabic } from "./parse.js";
+
+const CLOSER = { "(": ")", "[": "]", "{": "}", "«": "»", "（": "）" };
+const CLOSERS = new Set(Object.values(CLOSER));
+
+/* append the closing bracket of every opening bracket that was never closed ( «(الجرعة 5 mg» → «(الجرعة 5 mg)» ). A closing bracket with no opener (the «A)» / «1)» of a list marker) is left alone. */
+export function closeBrackets(s) {
+  const text = String(s == null ? "" : s);
+  const stack = [];
+  for (const ch of text) {
+    if (CLOSER[ch]) stack.push(CLOSER[ch]);
+    else if (CLOSERS.has(ch)) { const i = stack.lastIndexOf(ch); if (i >= 0) stack.length = i; }
+  }
+  return stack.length ? text + stack.reverse().join("") : text;
+}
+export const hasOpenBracket = (s) => closeBrackets(s) !== String(s == null ? "" : s);
+
+/* one list item → one line, brackets closed */
+export function normalizeItem(s) {
+  return closeBrackets(String(s == null ? "" : s).replace(/\s*\n\s*/g, " ").replace(/[ \t\u00A0]{2,}/g, " ").trim());
+}
+
+export function parseBlocks(text) {
+  const out = [];
+  let gap = false;
+  fixText(text || "").split("\n").forEach((raw) => {
+    const l = raw.trim();
+    if (!l) { gap = true; return; }
+    const afterGap = gap; gap = false;
+    const last = out[out.length - 1];
+    let m;
+    if ((m = l.match(/^#{1,3}\s+(.*)$/))) out.push({ t: "h", s: m[1] });
+    else if ((m = l.match(/^[-•*]\s+(.*)$/))) out.push({ t: "li", s: m[1], v: null });
+    else if ((m = l.match(/^(\d{1,2})[.)]\s+(.*)$/))) out.push({ t: "num", n: m[1], s: m[2] });
+    else if ((m = l.match(/^>\s?(.*)$/))) out.push({ t: "quote", s: m[1] });
+    else if (/^💡/.test(l)) out.push({ t: "tip", s: l });
+    else if (last && last.t === "quote" && hasArabic(l)) out.push({ t: "trans", s: l });
+    else if (last && !afterGap && (last.t === "num" || (last.t === "li" && hasOpenBracket(last.s)))) last.s = `${last.s} ${l}`;   // the same item, wrapped
+    else out.push({ t: "p", s: l });
+  });
+  for (const b of out) {
+    if (b.t !== "num" && b.t !== "li") continue;
+    b.s = normalizeItem(b.s);
+    if (b.t === "li") { const ok = /✅/.test(b.s), no = /❌/.test(b.s); b.v = ok && !no ? "ok" : no && !ok ? "no" : null; }
+  }
+  return out;
+}

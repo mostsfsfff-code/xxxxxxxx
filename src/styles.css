@@ -1508,3 +1508,10 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--teal-2) 
 .rt .num > .ml, .rt .li > .li-body { flex: 1; min-width: 0; }
 .rt bdi[dir="rtl"] { unicode-bidi: isolate; }
 .rt .tip.ml { display: flex; flex-direction: column; gap: 2px; }
+
+
+/* v3.84.5 · BiDi isolation: every English term, medical term and number-with-unit inside Arabic text is a <bdi dir="ltr"> island (lib/emphasis.js layout → rich.jsx).
+   unicode-bidi: isolate keeps its brackets, its punctuation and its neighbours from being re-ordered by the Arabic line («dysreflexia» can no longer jump to the far left). */
+bdi[dir="ltr"], .en, .rt bdi.en { unicode-bidi: isolate; direction: ltr; }
+bdi[dir="rtl"] { unicode-bidi: isolate; direction: rtl; }
+.rt .num > p, .rt .num > .ml, .rt .li p { unicode-bidi: isolate; overflow-wrap: anywhere; }

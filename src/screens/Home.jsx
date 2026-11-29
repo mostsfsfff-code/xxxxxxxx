@@ -7,6 +7,7 @@ import { assignedSet, topicOf, kindOf } from "../lib/topics.js";
 import { prefs } from "../lib/storage.js";
 import { stampShort } from "../lib/time.js";
 import { snippetOf } from "../lib/text.js";
+import { cardTitle } from "../lib/cardtitle.js";
 import { useVocab, savedCount } from "../lib/vocab.js";
 import { useMistakes, summarize } from "../lib/mistakes.js";
 
@@ -33,12 +34,12 @@ function QCard({ q, onOpen, topic }) {
         {q.thumb ? <img src={q.thumb} alt="" loading="lazy" /> : <Icon name="fileText" size={26} />}
       </span>
       <span className="qbody">
-        <h3>{q.title}</h3>
+        <h3 dir="auto">{cardTitle(q)}</h3>
         <span className="snip" dir="auto">{snippetOf(q)}</span>
         <span className="qfoot">
           {q.kind === "lesson" && <span className="pill pill-lesson" style={{ padding: "1px 10px" }}>شرح 📖</span>}
           {topic && <span className="pill pill-topic" style={{ padding: "1px 10px" }} dir="auto">{topic.emoji} {topic.name}</span>}
-          <span className="pill pill-violet" style={{ padding: "1px 10px" }}>{n} كلمة</span>
+          {n > 0 && <span className="pill pill-violet" style={{ padding: "1px 10px" }}>{n} كلمة</span>}
           <span title="وقت الحفظ">{stampShort(q.createdAt || q.updatedAt)}</span>
         </span>
       </span>

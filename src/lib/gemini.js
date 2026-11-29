@@ -431,7 +431,9 @@ const memoKey = (model, task) => `clinix:tl:${model}|${task}`;
 const readMemo = (model, task) => { try { return parseInt(window.localStorage.getItem(memoKey(model, task)) || "0", 10) || 0; } catch (e) { return 0; } };
 const writeMemo = (model, task, i) => { try { window.localStorage.setItem(memoKey(model, task), String(i)); } catch (e) { /* ignore */ } };
 
-const tempFor = (task) => (/^solve/.test(task) ? 0.2 : /^lesson/.test(task) ? 0.4 : 0.1);
+/* v3.84.5 · the lesson (the explanation call) writes at 0.2, like solve: a lower temperature keeps the Arabic wording and the medical terms steady from one run to the next.
+   Only a 2.x model gets a temperature at all: Gemini 3 keeps Google's default and the one-call request never carries a sampling parameter (one-call.js lintBody). */
+export const tempFor = (task) => (/^(?:solve|lesson)/.test(task) ? 0.2 : 0.1);
 
 /* v3.43 · B2: the ANSWER line of the (existing) solve request is the first thing it writes → its token probabilities are a free confidence signal. Asked ONLY for the
    solve task.

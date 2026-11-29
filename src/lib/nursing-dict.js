@@ -726,6 +726,26 @@ const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /* observed bad renderings, by abbreviation (used for an entry that has no special replacement: the entry's own Arabic rendering is put in) */
 export const BAD_FORMS = {};
 
+
+/* ── v3.84.5 · ECG symbols spelled out in Arabic letters → the English symbol the exam uses (deterministic, no request).
+   «كيو-آر-إس» → QRS · «موجة بي» → P wave · «موجات تي» → T waves · «كيو تي» → QT · «إس تي» → ST · «بي آر» → PR.
+   The letter names are matched loosely (ي/ى, ا/أ/إ/آ, a hyphen / ـ / spaces between them) and only as whole words; the QRS row comes first so «كيو آر إس» is never read as «QR» + «S». */
+function ecgRows() {
+  const NAME = { P: "ب[يى]", Q: "ك[يى]و", R: "[آاأ]ر", S: "[إاأ]س", T: "ت[يى]", U: "[يى]و" };
+  const sep = "\\s*[-–ـ]?\\s*";
+  const rows = [
+    { bad: "كيو آر إس", fix: "QRS", re: `${NAME.Q}${sep}${NAME.R}${sep}${NAME.S}` },
+    { bad: "كيو تي", fix: "QT", re: `${NAME.Q}${sep}${NAME.T}` },
+    { bad: "إس تي", fix: "ST", re: `${NAME.S}${sep}${NAME.T}` },
+    { bad: "بي آر", fix: "PR", re: `${NAME.P}${sep}${NAME.R}` },
+  ];
+  for (const X of Object.keys(NAME)) {
+    rows.push({ bad: `موجات ${X}`, fix: `${X} waves`, re: `موجات\\s*(?:${NAME[X]})` });
+    rows.push({ bad: `موجة ${X}`, fix: `${X} wave`, re: `موج[ةه]\\s*(?:${NAME[X]})` });
+  }
+  return rows;
+}
+
 /* ── real translation errors seen in model output (v3.84.0 on a phone) → the right rendering. Matching is loose: ا/أ/إ/آ and ي/ى are interchangeable, any run of
    spaces matches, so «التمريضى» and «التمريضي» are one error. Add a row when a new one shows up (and a test line in tests/v384-1-fixes.test.mjs). ── */
 export const BAD_FIXES = [
@@ -741,11 +761,15 @@ export const BAD_FIXES = [
   { bad: "تاريخ مريض", fix: "تاريخ مرضي" },
   { bad: "أزرقاق", fix: "ازرقاق", re: "[أإ]زرقاق" },                              // strict: the correct «ازرقاق» must NOT match (no loose ا/أ here)
   { bad: "جهاز تحليل الدم المؤكسد", fix: "Co-oximetry" },
+  ...ecgRows(),
 ];
 const looseAr = (phrase) => String(phrase).trim().split(/\s+/).map((w) => esc(w).replace(/[اأإآ]/g, "[اأإآ]").replace(/[يى]/g, "[يى]")).join("\\s+");
 const AR_B = "\\u0621-\\u064A";
 /* the phrase may stand alone or carry a one-letter prefix («والتداخل», «بالتداخل»): و ف ب ك ل */
 const START = `(?:(?<![${AR_B}])|(?<=(?<![${AR_B}])[وفبكل]))`;
+/* «وموجة تي» → «و T wave»: a Latin symbol is never glued to the Arabic prefix letter in front of it */
+const ecgSub = (fix) => (m, ...a) => { const str = a[a.length - 1], off = a[a.length - 2]; return (typeof str === "string" && typeof off === "number" && /[\u0621-\u064A]/.test(str[off - 1] || "") ? " " : "") + fix; };
+const ECG_ROWS = new Set(ecgRows().map((r) => r.bad));
 const FIXERS = BAD_FIXES.map((f) => ({ ...f, rx: new RegExp(`${START}(?:${f.re || looseAr(f.bad)})(?![${AR_B}])`, "g") }));
 
 export const NURSING_DICT = [...ROWS, ...KEEP.map(([abbr, en]) => [abbr, en, null])].map(([abbr, en, ar]) => ({
@@ -778,10 +802,16 @@ export function glossaryBlock(entries) {
 }
 
 /* the safe programmatic repair: an OBSERVED bad rendering becomes the right one. Returns { text, fixes }. */
+/* the ECG-symbol repair alone (the same rows fixBadForms runs): a string in, a string out */
+export function normalizeEcgTerms(text) {
+  let out = String(text == null ? "" : text);
+  for (const f of FIXERS) if (ECG_ROWS.has(f.bad)) { f.rx.lastIndex = 0; out = out.replace(f.rx, ecgSub(f.fix)); }
+  return out;
+}
 export function fixBadForms(text, { dict = NURSING_DICT } = {}) {
   let out = String(text || ""), fixes = 0;
   if (!out) return { text: out, fixes };
-  for (const f of FIXERS) { f.rx.lastIndex = 0; out = out.replace(f.rx, () => { fixes += 1; return f.fix; }); }
+  for (const f of FIXERS) { f.rx.lastIndex = 0; const sub = ECG_ROWS.has(f.bad) ? ecgSub(f.fix) : () => f.fix; out = out.replace(f.rx, (...a) => { fixes += 1; return sub(...a); }); }
   for (const e of dict) for (const bad of e.bad || []) {
     if (!bad || !e.ar || !out.includes(bad)) continue;
     out = out.split(bad).join(e.ar); fixes += 1;

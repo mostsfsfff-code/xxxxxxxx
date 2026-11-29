@@ -9,10 +9,10 @@
    English phrase is always ONE island, whatever formatting sits inside it.
    Markers:  **bold / key term**    ==yellow highlight (link to an earlier question)==                                   */
 
-const W0 = "[A-Za-z0-9+\\-<>=≥≤±/.%'’&]";             // first char of a token inside a run
-const WN = "[A-Za-z0-9'’\\-/.%+&,;:!?<>=≥≤±]*";       // the rest of a token (keeps its punctuation)
+const W0 = "[A-Za-z0-9+\\-<>=≥≤±/.%'’&°µμα-ωΑ-Ω×]";             // first char of a token inside a run
+const WN = "[A-Za-z0-9'’\\-–/.%+&,;:!?<>=≥≤±°µμα-ωΑ-Ω×]*";       // the rest of a token (keeps its punctuation)
 const PAR = "\\([A-Za-z0-9 ,.'’\\-/%+&<>=≥≤±]*\\)";
-export const LATIN_RUN = new RegExp(`(?:[A-H]\\)[ ]+)?[A-Za-z0-9]${WN}(?:[ ]+(?:${W0}${WN}|${PAR}))*(?:[ ]*${PAR})?`, "g");
+export const LATIN_RUN = new RegExp(`(?:[A-H]\\)[ ]+)?(?:[A-Za-z0-9]|[µμα-ωΑ-Ω](?=[A-Za-z0-9\\-]))${WN}(?:[ ]+(?:${W0}${WN}|${PAR}))*(?:[ ]*${PAR})?`, "g");
 
 const isLetter = (c) => !!c && /[\p{L}\p{M}]/u.test(c);
 const BOLD = 1, HL = 2;

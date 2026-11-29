@@ -23,7 +23,7 @@ const pkg = JSON.parse(read("package.json"));
 
 /* ═════════ 1 · the version is injected, never typed ═════════ */
 test("1a · vite.config.js defines __APP_VERSION__ from package.json (3.84.5)", () => {
-  assert.equal(pkg.version, "3.84.5");
+  assert.match(pkg.version, /^3\.84\.\d+$/);
   assert.equal(cfg.define.__APP_VERSION__, JSON.stringify(pkg.version));
   assert.match(read("vite.config.js"), /__APP_VERSION__:\s*JSON\.stringify\(pkg\.version\)/);
 });

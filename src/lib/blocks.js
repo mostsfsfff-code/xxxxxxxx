@@ -26,12 +26,45 @@ export function normalizeItem(s) {
   return closeBrackets(String(s == null ? "" : s).replace(/\s*\n\s*/g, " ").replace(/[ \t\u00A0]{2,}/g, " ").trim());
 }
 
+
+/* ───────── v3.84.6 · list integrity + dash clean-up ─────────
+   1 · «1. A … 2. B … 3. C» written on ONE line became item 1 holding all three steps → splitInlineSteps cuts it at each SEQUENTIAL marker (2 after 1, 3 after 2: «2.5 mg» and «ECG 12 leads» are never cut)
+   2 · a line that starts with a list marker is always its own item: it is never glued to the previous one (the continuation rule is for plain lines only)
+   3 · a lone «-» / «•», a dangling « -» at the end of a paragraph or an option's reasoning, and a spaced « - » between two phrases (→ « — ») are cleaned */
+export function splitInlineSteps(line) {
+  const l = String(line == null ? "" : line);
+  const first = /^\s*(\d{1,2})[.)]\s+\S/.exec(l);
+  if (!first) return [l];
+  const parts = [];
+  let n = parseInt(first[1], 10), start = 0, from = first[0].length;
+  for (;;) {
+    const next = n + 1;
+    const re = new RegExp(`(?:^|(?<=[\\s.!?؟؛:)\\]]))${next}[.)]\\s+(?=[A-Za-z\\u0621-\\u064A*(«"])`, "g");
+    re.lastIndex = from;
+    const m = re.exec(l);
+    if (!m) break;
+    parts.push(l.slice(start, m.index).trim());
+    start = m.index; from = m.index + m[0].length; n = next;
+  }
+  parts.push(l.slice(start).trim());
+  return parts.filter(Boolean);
+}
+const AR_LET = "\\u0621-\\u064A";
+const TRAIL_DASH = new RegExp(`(?:\\s+[-–—]+|(?<=[.!?؟؛:)\\]*A-Za-z0-9${AR_LET}])[-–—]+)\\s*$`);
+export function cleanDashes(s) {
+  let t = String(s == null ? "" : s);
+  t = t.replace(/(?<=\S)[ \t]+-[ \t]+(?=\S)/g, (m, off) => (/\d$/.test(t.slice(0, off)) && /^\s*-\s*\d/.test(t.slice(off)) ? m : " — "));   // «A - B» → «A — B»; «5 - 10» stays a range
+  for (let i = 0; i < 3 && TRAIL_DASH.test(t); i++) t = t.replace(TRAIL_DASH, "");                                              // «reason -» / «reason —» / «reason-»
+  return t.trim();
+}
+const ORPHAN_LINE = /^[-–—•*]+$/;
+
 export function parseBlocks(text) {
   const out = [];
   let gap = false;
-  fixText(text || "").split("\n").forEach((raw) => {
+  fixText(text || "").split("\n").flatMap((raw) => splitInlineSteps(raw.trim())).forEach((raw) => {
     const l = raw.trim();
-    if (!l) { gap = true; return; }
+    if (!l || ORPHAN_LINE.test(l)) { if (!l) gap = true; return; }
     const afterGap = gap; gap = false;
     const last = out[out.length - 1];
     let m;
@@ -44,6 +77,7 @@ export function parseBlocks(text) {
     else if (last && !afterGap && (last.t === "num" || (last.t === "li" && hasOpenBracket(last.s)))) last.s = `${last.s} ${l}`;   // the same item, wrapped
     else out.push({ t: "p", s: l });
   });
+  for (const b of out) if (b.t === "p" || b.t === "li" || b.t === "num" || b.t === "trans" || b.t === "quote") b.s = cleanDashes(b.s);
   for (const b of out) {
     if (b.t !== "num" && b.t !== "li") continue;
     b.s = normalizeItem(b.s);

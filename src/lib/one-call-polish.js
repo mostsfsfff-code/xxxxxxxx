@@ -13,6 +13,7 @@
 import { fixText, looksGlitched, stripLangTag } from "./text.js";
 import { leakIndex, stripLeaks, repairArabic, selfCorrections } from "./guard.js";
 import { numberLines } from "./one-call-check.js";
+import { checkDirections } from "./direction-check.js";
 
 const AR = "\\u0621-\\u063A\\u0641-\\u064A";
 const hasAr = (s) => new RegExp(`[${AR}]`).test(s);
@@ -115,7 +116,8 @@ export function polishField(text, { idx = null } = {}) {
   t = tidySpacing(t);
   const u = untangleText(t); t = u.text; const tangled = u.tangled;
   t = numberLines(t);                                                // «2Check» → «2. Check»
-  return { text: t.trim(), fixes: sp.fixes, leaks: leaked.leaks, tangled, selfFix, glitched };
+  const dir = checkDirections(t); t = dir.text;                      // v3.84.6 · «narrows» above «ويوسع»: the Arabic verb takes the English one's direction (quiet fix + warning)
+  return { text: t.trim(), fixes: sp.fixes, leaks: leaked.leaks, tangled, selfFix, glitched, dirFixes: dir.fixes, dirWarnings: dir.warnings };
 }
 
 /* the parts the student reads. answer_letter / type / keyword / data / calc / conf are machine fields and stay exactly as written. */
@@ -123,12 +125,12 @@ export const PROSE_FIELDS = Object.freeze(["short_rationale", "why_ar", "ask", "
 
 export function polishReply(out, { system = "", userText = "" } = {}) {
   const idx = leakIndex(system, userText);
-  const fixed = { ...out }; const stats = { fixes: 0, leaks: 0, tangled: 0, selfFix: 0, glitched: 0, englishOnly: 0 };
+  const fixed = { ...out }; const stats = { fixes: 0, leaks: 0, tangled: 0, selfFix: 0, glitched: 0, englishOnly: 0, dirFixes: 0 };
   for (const k of PROSE_FIELDS) {
     if (typeof out[k] !== "string") continue;
     const r = polishField(out[k], { idx });
     fixed[k] = r.text;
-    stats.fixes += r.fixes || 0; stats.leaks += r.leaks || 0; stats.tangled += r.tangled || 0; stats.selfFix += r.selfFix || 0; stats.glitched += r.glitched || 0;
+    stats.fixes += r.fixes || 0; stats.leaks += r.leaks || 0; stats.tangled += r.tangled || 0; stats.selfFix += r.selfFix || 0; stats.glitched += r.glitched || 0; stats.dirFixes += r.dirFixes || 0;
   }
   /* the same "how bad was it" number the guard uses to decide on a rewrite: each repair 1, each self-correction 2 */
   /* the language contract: Arabic explanation, an Arabic meaning next to every English line */

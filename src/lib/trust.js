@@ -62,6 +62,16 @@ export function verifyText({ text, source = "", sourceModel = null, profile, par
     patches = []; text2 = render(res); preserved = false;
     gaps.push({ sentence: [...before].join(","), kind: "options", why: "a correction would have removed an answer option: no patch was applied" });
   }
+  /* v3.84.6 · the tricks section is never wiped: if the patches shrank it (fewer paragraphs or a big loss of text) none of them is applied */
+  if (tricks && patches.length) {
+    const plain = render({ layout: res.layout, items: res.items.map((i) => ({ ...i, text: null })) });
+    const paras = (t) => String(t).split("\n").filter((l) => l.trim()).length;
+    if (paras(text2) < paras(plain) || text2.length < plain.length * 0.7) {
+      for (const it of res.items) if (it.text) { it.text = null; delete it.before; it.label = "plain"; it.note = ""; it.fact = null; }
+      patches = []; text2 = plain;
+      gaps.push({ sentence: "tricks", kind: "tricks", why: "a correction would have shrunk the tricks section: no patch was applied" });
+    }
+  }
   return { ...res, text: text2, optionsPreserved: preserved, patches, gaps, cards: ref.cards, conflicts: ref.conflicts, provenance: { ...model.summary, located: res.items.filter((i) => i.prov).length }, stats: stats(res, patches, gaps, ref) };
 }
 

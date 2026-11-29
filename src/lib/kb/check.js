@@ -12,8 +12,10 @@ import { loadedFacts, compiled, inScope, jurisdictionMismatch, factStatus, rules
 import { matchSentence, padded } from "./rules.js";
 import { HIGH_RISK, SAFETY_CRITICAL, norm, indexSource } from "../accuracy.js";
 import { contradictionOf, rangeInfo, patientOf } from "./ranges.js";
+import { hasWarningContext, isBlock, conflictClause, replaceClause } from "./warning-context.js";
 
 export const LABEL_ICON = { verified: "✓", corrected: "⚠", outdated: "⚠", reference: "🔎", grounded: "📄", conflict: "⚠", scope: "⚠", uncertain: "⚠", unverified: "؟", plain: "" };
+const OPTION_SENTENCE = /^[\s>*•\-]*\**\s*[A-H]\s*(?:[):]|\.(?=\s*[A-Z0-9*\u0621-\u064A]))/;
 const CONFIRM_NOTE = "confirm with an official reference before clinical use";
 
 const statusToLabel = (st) => (st === "verified" ? "verified" : st === "outdated" ? "outdated" : "reference");
@@ -60,18 +62,34 @@ export function checkItems(items, { profile, now = Date.now(), patient, all = fa
     /* «source vs reference» only when the student's source REALLY says this sentence (anchored + guards); a similar-looking sentence is just a correction */
     const fromSource = () => !!(ground && it.origin === "source" && ground(s).state === "grounded");
     // 1 ─ contradictions: a forbidden pattern (prefiltered by its fact's words) or a concept rule → patched in place, logged before → after
-    const hit = pats.find((p) => inScope(p.fact, profile) && p.anchors.some((a) => Tset.has(a)) && p.re.test(s));
+    /* v3.84.6 · a sentence that WARNS («trap», «ممنوع», «غلط», «avoid», «contraindicated» …) is the opposite of a claim: the corrector never rewrites it (TCA break test: three correct traps were wiped).
+       A long sentence is a paragraph: a correction lands on the offending CLAUSE only; when no single clause carries the conflict the block is flagged, never rewritten. */
+    const warn = !OPTION_SENTENCE.test(s) && hasWarningContext(s);      // an answer OPTION keeps the v3.84.1 path (protectOptions flags a contradicting correct option; its explanation tail may say «wrong» on purpose)
+    const block = isBlock(s);
+    const findHit = (txt) => pats.find((p) => inScope(p.fact, profile) && p.anchors.some((a) => new Set(padded(txt).trim().split(" ")).has(a)) && p.re.test(txt));
+    const findRule = (txt) => { const SS = padded(txt), TT = SS.trim().split(" "); return (ridx ? matchSentence(ridx, SS, TT) : []).find((h) => h.kind === "conflict") || null; };
+    const hit = warn ? null : pats.find((p) => inScope(p.fact, profile) && p.anchors.some((a) => Tset.has(a)) && p.re.test(s));
     const rh = ridx ? matchSentence(ridx, S, T) : [];
-    const rconf = !hit && rh.find((h) => h.kind === "conflict");
-    if (rconf) {
-      it.text = rconf.fix; const fs1 = fromSource(); it.label = fs1 ? "conflict" : "corrected"; it.fact = rconf.rule.id; it.before = s; it.note = fs1 ? "your source says this, the reference says otherwise" : "reference — source check pending"; it.rule = rconf.rule.id;
-      patches.push({ id: it.id, before: s, after: rconf.fix, fact: rconf.rule.id });
-      continue;
-    }
-    if (hit) {
-      const fs2 = fromSource(); it.text = hit.correction; it.label = fs2 ? "conflict" : "corrected"; it.fact = hit.fact.id; it.before = s;
-      it.note = fs2 ? "your source says this, the reference says otherwise" : factStatus(hit.fact, now) === "verified" ? "" : "reference — source check pending";
-      patches.push({ id: it.id, before: s, after: hit.correction, fact: hit.fact.id });
+    const rconf = !hit && !warn && rh.find((h) => h.kind === "conflict");
+    const apply = (afterText, factId, ruleId) => {
+      const fs1 = fromSource(); it.text = afterText; it.label = fs1 ? "conflict" : "corrected"; it.fact = factId; it.before = s; it.rule = ruleId || undefined;
+      return fs1;
+    };
+    if (rconf || hit) {
+      const fix = rconf ? rconf.fix : hit.correction, factId = rconf ? rconf.rule.id : hit.fact.id;
+      let after = fix, flagOnly = false;
+      if (block) {
+        const found = conflictClause(s, (c) => (rconf ? !!findRule(c) : !!findHit(c)));
+        if (found) after = replaceClause(found, fix); else flagOnly = true;
+      }
+      if (flagOnly) {          // the conflict is spread over a paragraph: show it, never rewrite it
+        it.label = "conflict"; it.fact = factId; it.note = "the reference says otherwise: " + String(fix).slice(0, 160);
+        gaps.push({ sentence: s, kind: it.kind, why: "conflict-in-block-not-rewritten" });
+        continue;
+      }
+      const fs = apply(after, factId, rconf ? rconf.rule.id : null);
+      it.note = fs ? "your source says this, the reference says otherwise" : (rconf ? "reference — source check pending" : (factStatus(hit.fact, now) === "verified" ? "" : "reference — source check pending"));
+      patches.push({ id: it.id, before: s, after, fact: factId });
       continue;
     }
     // 2–4 only matter for the sentences the classifier calls high-risk (they decide ✓ / ⚠ / ؟); low-risk text keeps its plain label

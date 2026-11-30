@@ -304,7 +304,8 @@ test("a recording that cannot be read does not block the other files: the error 
 /* ── 8 · the screens ── */
 test("screens: the editor and the chat pass the key and show progress; analysing / sending waits for the transcript", () => {
   const ed = src("screens/Editor.jsx"), ch = src("components/ChatPanel.jsx"), sb = src("components/SourceBox.jsx");
-  assert.ok(/readFiles\(list, cur, \{ apiKey/.test(ed) && /readingRef\.current\) return;\s*\/\/ v3\.41/.test(ed) && /!!reading \|\|/.test(ed));
+  /* v3.84.8: asking for the analysis while a recording is being prepared is no longer a dead (disabled) button: the request is queued and starts by itself when the transcript is ready */
+  assert.ok(/readFiles\(list, cur, \{ apiKey/.test(ed) && /readingRef\.current\) \{ setGoWhenReady\(true\); return; \}/.test(ed) && /goWhenReady \|\|/.test(ed) && /signal: ctrl\.signal/.test(ed));
   assert.ok(/readFiles\(arr, files, \{ apiKey/.test(ch) && /busy \|\| readingRef\.current\) return;/.test(ch));
   assert.ok(/busy = ""/.test(sb) && sb.includes("MP3") && sb.includes("i.audio"));
   assert.ok(!/ملفات الصوت والفيديو مش مدعومة/.test(src("lib/docs.js")), "audio is supported now");

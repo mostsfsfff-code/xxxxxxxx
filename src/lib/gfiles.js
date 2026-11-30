@@ -16,6 +16,7 @@ const ENV = (typeof import.meta !== "undefined" && import.meta.env) || {};
 export const FILES_ENABLED = String(ENV.VITE_FILES_API || "on").toLowerCase() !== "off";
 
 import { API_ORIGIN } from "./config.js";
+import { pollDelayMs } from "./audio-progress.js";
 const ORIGIN = API_ORIGIN;          // v3.32: Google itself, or your gateway (config.js) — one place decides
 const MIN_B64 = 300 * 1024;          // below this a file is cheaper to send inline than to upload separately
 const MIN_TOTAL_B64 = 900 * 1024;    // and if the whole source is small, nothing is uploaded at all
@@ -52,7 +53,7 @@ const xhrPost = (url, headers, body, signal, onProgress) => new Promise((resolve
   x.send(body);
 });
 
-export async function uploadToGoogle({ apiKey, mimeType, data, blob: given, name, signal, fetchImpl = fetch, onProgress, activeWaitMs = ACTIVE_WAIT_MS }) {
+export async function uploadToGoogle({ apiKey, mimeType, data, blob: given, name, signal, fetchImpl = fetch, onProgress, onProcessing, activeWaitMs = ACTIVE_WAIT_MS, sleepImpl = sleep }) {
   const blob = given || b64ToBlob(data, mimeType);      // v3.41: a recording is uploaded straight from the File (no 33 % base64 copy in memory)
   const start = await fetchImpl(`${ORIGIN}/upload/v1beta/files`, {
     method: "POST", signal,
@@ -73,14 +74,19 @@ export async function uploadToGoogle({ apiKey, mimeType, data, blob: given, name
   if (!up.ok) throw Object.assign(new Error(`upload HTTP ${up.status}`), { status: up.status });
   let file = (await up.json()).file;
   if (!file || !file.uri) throw new Error("upload: no file uri");
+  /* v3.84.8 · the bytes are up; Google now turns the file ACTIVE. That wait is reported (onProcessing) and polled 1 s, 2 s, then every 3 s: no long fixed sleeps, and an abort stops it at once */
   const t0 = Date.now();
+  let polls = 0;
+  if (file.state && file.state !== "ACTIVE" && onProcessing) onProcessing({ state: file.state, waitedMs: 0, polls });
   while (file.state && file.state !== "ACTIVE") {
+    if (signal && signal.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" });
     if (file.state === "FAILED") throw new Error("file processing failed");
     if (Date.now() - t0 > activeWaitMs) throw new Error("file not ready in time");
-    await sleep(700, signal);
+    await sleepImpl(pollDelayMs(polls++), signal);
     const r = await fetchImpl(`${ORIGIN}/v1beta/${file.name}`, { headers: { "x-goog-api-key": apiKey }, signal });
     if (!r.ok) throw Object.assign(new Error(`file status HTTP ${r.status}`), { status: r.status });
     file = await r.json();
+    if (onProcessing) onProcessing({ state: file.state || "ACTIVE", waitedMs: Date.now() - t0, polls });
   }
   return { fileUri: file.uri, mimeType: file.mimeType || mimeType };
 }
@@ -110,6 +116,10 @@ const remember = (store, k, apiKey, f) => {
   store.save(m);
 };
 export const forgetUploads = (store = memoryStore) => store.save({});
+/* v3.84.8 · a recording that is already up (same fingerprint, same bytes) is not uploaded again after a cancel / reopen: the link Google gave is remembered for 40 h */
+export const recallUpload = (k, apiKey, store = memoryStore) => recall(store, k, apiKey);
+export const rememberUpload = (k, apiKey, f, store = memoryStore) => remember(store, k, apiKey, f);
+export const forgetUpload = (k, store = memoryStore) => { const m = store.load(); if (m[k]) { delete m[k]; store.save(m); } };
 
 /* one per analysis (persist:true → the uploads are remembered across requests and chat turns) */
 export function createFileCache({ apiKey, upload = uploadToGoogle, enabled = FILES_ENABLED, persist = false, store = memoryStore }) {

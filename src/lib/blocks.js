@@ -58,6 +58,13 @@ export function cleanDashes(s) {
   return t.trim();
 }
 const ORPHAN_LINE = /^[-–—•*]+$/;
+/* → the quote's text when the line is a Markdown block quote (standard «^\s*>\s+» and the lenient forms models write), "" for an empty one, null when it is no quote.
+   Quote markers inside a list marker count too. A «>» that is an operator in the middle of a sentence («pH > 7.4») is never touched: only a LEADING marker is. */
+export function quoteText(line) {
+  const l = String(line == null ? "" : line);
+  const m = /^\s*(?:(?:[-•*]|\d{1,2}[.)])\s+)?((?:(?:>|&gt;)[ \t]?)+)(.*)$/.exec(l);
+  return m ? m[2].trim() : null;
+}
 
 export function parseBlocks(text) {
   const out = [];
@@ -68,10 +75,11 @@ export function parseBlocks(text) {
     const afterGap = gap; gap = false;
     const last = out[out.length - 1];
     let m;
-    if ((m = l.match(/^#{1,3}\s+(.*)$/))) out.push({ t: "h", s: m[1] });
+    const q = quoteText(l);                                    // v3.84.8: «> x», «>x», «> > x», «&gt; x», «- > x», «1. > x» are ALL a quote; the marker itself is never shown
+    if (q !== null) { if (q) out.push({ t: "quote", s: q }); else gap = true; }       // a lone «>» is only a blank line
+    else if ((m = l.match(/^#{1,3}\s+(.*)$/))) out.push({ t: "h", s: m[1] });
     else if ((m = l.match(/^[-•*]\s+(.*)$/))) out.push({ t: "li", s: m[1], v: null });
     else if ((m = l.match(/^(\d{1,2})[.)]\s+(.*)$/))) out.push({ t: "num", n: m[1], s: m[2] });
-    else if ((m = l.match(/^>\s?(.*)$/))) out.push({ t: "quote", s: m[1] });
     else if (/^💡/.test(l)) out.push({ t: "tip", s: l });
     else if (last && last.t === "quote" && hasArabic(l)) out.push({ t: "trans", s: l });
     else if (last && !afterGap && (last.t === "num" || (last.t === "li" && hasOpenBracket(last.s)))) last.s = `${last.s} ${l}`;   // the same item, wrapped

@@ -5,7 +5,40 @@ const fmtSize = (n) => (!n ? "" : n >= 1048576 ? `${Math.round((n / 1048576) * 1
 
 /* The one place where the student gives the app a question (or study material):
    any number of files (pictures, PDF, Word, PowerPoint, Excel, EPUB, text …) AND/OR text typed / pasted right here. */
-export default function SourceBox({ kind, items, imageUrl, busy = "", onFiles, onText, onRemove, onClear }) {
+/* v3.86 · the transcript itself, before anything is explained: read it, copy it, fix a word the speech recognition got wrong (the analysis then uses YOUR text) */
+function TranscriptView({ item, onEdit }) {
+  const [open, setOpen] = useState(false);
+  const [edit, setEdit] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [copied, setCopied] = useState(false);
+  const copy = async () => { try { await navigator.clipboard.writeText(item.text || ""); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch (e) { /* the text can still be selected by hand */ } };
+  const words = (item.text || "").trim().split(/\s+/).filter(Boolean).length;
+  return (
+    <div className="tview">
+      <button type="button" className="btn btn-ghost btn-sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <Icon name="bookOpen" size={16} /> {open ? "اخفي التفريغ" : "اقرأ التفريغ"} <small>({words} كلمة)</small>
+      </button>
+      {open && (
+        <div className="tview-body">
+          {edit ? (
+            <textarea dir="auto" className="input area" rows={12} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="تعديل التفريغ" style={{ overflow: "auto" }} />
+          ) : (
+            <div dir="auto" className="tview-text" tabIndex={0} aria-label="نص التفريغ" style={{ maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap", lineHeight: 1.8, padding: "8px 10px", border: "1px solid rgba(127,127,127,.3)", borderRadius: 8 }}>{item.text}</div>
+          )}
+          <div className="preview-actions" style={{ marginTop: 6 }}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={copy}>{copied ? "اتنسخ ✓" : "انسخ التفريغ"}</button>
+            {onEdit && !edit && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setDraft(item.text || ""); setEdit(true); }}>عدّل التفريغ</button>}
+            {edit && <button type="button" className="btn btn-teal btn-sm" disabled={!draft.trim()} onClick={() => { onEdit(item.id, draft); setEdit(false); }}>احفظ التعديل</button>}
+            {edit && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEdit(false)}>إلغاء</button>}
+          </div>
+          {item.truncated && <p className="doc-hint">التفريغ طويل واتقطع عند أول 150 ألف حرف.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function SourceBox({ kind, items, imageUrl, busy = "", busyPct = 0, onCancelBusy, onFiles, onText, onRemove, onClear, onEditItem }) {
   const lesson = kind === "lesson";
   const fileRef = useRef(null);
   const [over, setOver] = useState(false);
@@ -22,7 +55,13 @@ export default function SourceBox({ kind, items, imageUrl, busy = "", onFiles, o
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); }}
       onDrop={(e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); setOver(false); onFiles(e.dataTransfer.files); } }}>
       <input ref={fileRef} type="file" multiple hidden onChange={pick} />
-      {busy && <p className="doc-hint src-busy" role="status" aria-live="polite">⏳ {busy}</p>}
+      {busy && (
+        <div className="src-busy-box">
+          <p className="doc-hint src-busy" role="status" aria-live="polite">⏳ {busy}</p>
+          {busyPct > 0 && <div className="src-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(99, busyPct)} style={{ height: 6, borderRadius: 3, background: "rgba(127,127,127,.25)", overflow: "hidden" }}><div style={{ width: `${Math.min(99, busyPct)}%`, height: "100%", background: "currentColor", opacity: 0.7, transition: "width .3s" }} /></div>}
+          {onCancelBusy && <button type="button" className="btn btn-ghost" onClick={onCancelBusy} style={{ marginTop: 6 }}>إلغاء</button>}
+        </div>
+      )}
 
       {items.length === 0 ? (
         <button type="button" data-over={over} className="drop" onClick={() => fileRef.current?.click()}>
@@ -41,6 +80,7 @@ export default function SourceBox({ kind, items, imageUrl, busy = "", onFiles, o
                 <span className="src-name" dir="auto">{it.name}</span>
                 <small><bdi dir="ltr">{fmtSize(it.size)}</bdi></small>
                 <button type="button" className="iconbtn" aria-label={`شيل ${it.name}`} onClick={() => onRemove(it.id)}><Icon name="x" size={14} /></button>
+                {it.t === "text" && (it.audio || it.video) && <TranscriptView item={it} onEdit={onEditItem} />}
               </li>
             ))}
           </ul>
@@ -69,7 +109,7 @@ export default function SourceBox({ kind, items, imageUrl, busy = "", onFiles, o
         <textarea id="src-ta" dir="auto" rows={3} value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); addText(); } }}
           className="input area" style={{ overflow: "auto" }}
-          placeholder={lesson ? "الصق هنا فقرة من كتاب أو ملاحظاتك…" : "الصق السؤال بالاختيارات، أو اكتبه بنفسك…"} />
+          placeholder={lesson ? "الصق هنا فقرة من كتاب أو ملاحظاتك… أو رابط فيديو يوتيوب" : "الصق السؤال بالاختيارات، أو اكتبه بنفسك…"} />
         <button type="button" className="btn btn-ghost btn-sm src-add" disabled={!text.trim()} onClick={addText}><Icon name="plus" size={16} /> أضف النص</button>
       </div>
     </div>

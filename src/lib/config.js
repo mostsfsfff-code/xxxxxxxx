@@ -4,7 +4,7 @@
    Change it WITHOUT touching the code: put VITE_GEMINI_MODEL=gemini-3.5-flash-lite (or any other Flash model id) in `.env`
    (or in the GitHub workflow env next to VITE_GEMINI_API_KEY) and rebuild. Same for the strong "deep" model: VITE_GEMINI_MODEL_PRO.
    If Google says a model is retired / unavailable for your key, the app drops it and moves to the "-latest" aliases by itself. */
-import { MODELS, isBannedModel } from "./models.js";
+import { MODELS, isBannedModel, lessonFirstByteMs } from "./models.js";
 
 const ENV = (typeof import.meta !== "undefined" && import.meta.env) || (typeof globalThis !== "undefined" && globalThis.__CLINIX_ENV__) || {};   // __CLINIX_ENV__: lets the Node tests choose a profile (Vite replaces import.meta.env at build time)
 /* v3.84: fixed official names only (models.js). An env value that names a "-latest" alias or a retired model is ignored. */
@@ -118,16 +118,16 @@ export const MODES = {
     /* v3.36 · the solve writes a TINY brief: it never needs 120 s of silence. A request stuck in Google's queue for two minutes was the single biggest piece of the
        waiting (every other part of the lesson stood and waited for it). 30 s of silence = give up on that lane and fail over (a healthy request streams a thought
        summary within seconds); `SOLVE_BOX` below is the second safety net. */
-    solve: { tier: "fast", levels: ["medium"], budget: 4096, maxOut: 10000, idleMs: 30000, firstMs: 30000 },
-    write: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 16000, idleMs: 60000, firstMs: 90000, words: { a: 680, b: 980 } },
+    solve: { tier: "fast", levels: ["medium"], budget: 4096, maxOut: 10000, idleMs: 30000, firstMs: lessonFirstByteMs("medium") },
+    write: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 16000, idleMs: 60000, firstMs: lessonFirstByteMs("medium"), words: { a: 680, b: 980 } },
     /* part A needs no answer, so it starts at second 0 and runs while the answer is still being solved → it can afford to THINK */
-    writeA: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 20000, idleMs: 60000, firstMs: 100000 },
+    writeA: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 20000, idleMs: 60000, firstMs: lessonFirstByteMs("medium") },
   },
   deep: {
     id: "deep", label: "أقوى تحليل", sub: "توكنز ووقت أكتر", icon: "target",
-    solve: { tier: "pro", levels: ["high"], budget: 16384, maxOut: 40000, idleMs: 150000, firstMs: 240000 },
-    write: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 24000, idleMs: 90000, firstMs: 120000, words: { a: 850, b: 1300 } },
-    writeA: { tier: "fast", levels: ["medium"], budget: 2048, maxOut: 24000, idleMs: 90000, firstMs: 140000 },
+    solve: { tier: "pro", levels: ["high"], budget: 16384, maxOut: 40000, idleMs: 150000, firstMs: lessonFirstByteMs("high") },
+    write: { tier: "fast", levels: ["medium"], budget: 1024, maxOut: 24000, idleMs: 90000, firstMs: lessonFirstByteMs("medium"), words: { a: 850, b: 1300 } },
+    writeA: { tier: "fast", levels: ["medium"], budget: 2048, maxOut: 24000, idleMs: 90000, firstMs: lessonFirstByteMs("medium") },
   },
 };
 
@@ -146,9 +146,9 @@ export const CONTRACT = {
   enabled: true,
   version: "3.69.0",
   wordsBudget: 3800,        // soft total for the whole answer; split over the items by weight
-  once: { tier: "auto", levels: ["medium"], budget: 8192, maxOut: 48000, idleMs: 150000, firstMs: 240000, avoidWeak: true },
+  once: { tier: "auto", levels: ["medium"], budget: 8192, maxOut: 48000, idleMs: 150000, firstMs: lessonFirstByteMs("medium"), avoidWeak: true },
   onceExpertPaid: { levels: ["high", "medium"], budget: 16384 },   // only when the case scores "expert" AND the key is not small
-  repair: { tier: "auto", levels: ["medium"], budget: 2048, maxOut: 24000, idleMs: 120000, firstMs: 180000, avoidWeak: true },
+  repair: { tier: "auto", levels: ["medium"], budget: 2048, maxOut: 24000, idleMs: 120000, firstMs: lessonFirstByteMs("medium"), avoidWeak: true },
   repairOnce: true,
   repairMaxItems: 10,       // more defective items than this = the model is not following the contract: report, do not pay for a second full answer
   cache: true,

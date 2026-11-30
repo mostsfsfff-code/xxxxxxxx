@@ -395,6 +395,16 @@ ${styleTail(chips, extra, profile)}${linkBlock(history, "question", extra)}Start
 /* ───────────── STUDY MATERIAL (the "شرح" side: books, notes, slides, tables, pasted text) ─────────────
    Same renderer, same student, same layout rules — but the input is a body of material, not one exam question. */
 
+/* v3.84.8 · the quality contract of EVERY study request (replaces TEACH + QUALITY there: the question-only clauses of QUALITY never applied to study material, and this is shorter).
+   Zero-duplication roles · transcript noise filter · no persona. Written as grammar of the task, with no subject, name or lecture in it. */
+const STUDY_BAR = `STUDY BAR — each section has ONE job and never copies another:
+• Explained from zero = understanding: the mechanism, cause → effect and the logical order of the topic; never a glossary that the checklist repeats.
+• Must memorize = a high-yield cheat sheet: only the 10 to 15 facts most likely tested (numbers, ratios, classifications, first / last steps), ONE terse line each; never paste a sentence of the explanation.
+• The material may be a lecture transcript: drop the speaker's asides, jokes, administrative remarks and local non-scientific names everywhere, above all in the exam and traps sections.
+• No persona: begin with the science. No greeting, no role-play, no specialty that the material or the student profile does not state.
+• Fidelity: keep exact facts, units and numbers; never invent doses, ranges, findings or citations; keep facts apart from inferences.
+• Every line adds what the student lacks (definition, mechanism, rule, comparison, memory hook); delete a line that only restates the material.`;
+
 const STUDY_H = {
   ar: {
     big: "## 🎯 الفكرة الكبيرة", basics: "## 📚 الشرح من الصفر", english: "## 🔤 English تتعلمه من المادة",
@@ -445,9 +455,7 @@ export function buildStudyAPrompt({ profile, history, extra, chips, words }) {
 ${MATERIAL}
 YOU WRITE PART 1 OF 2. A second tutor writes part 2 (how it appears on the exam, must-memorize list, memory sentences, traps) at the same moment from the same material. Do NOT repeat or preview it. Write ONLY the three sections below.
 
-${TEACH}
-
-${QUALITY}
+${STUDY_BAR}
 
 OUTPUT FORMAT — plain text, no code fences, no JSON, no marker lines. Start directly with the first heading.
 ${LAYOUT}
@@ -482,9 +490,7 @@ export function buildStudyBPrompt({ profile, history, extra, chips, words, part 
 ${MATERIAL}
 YOU WRITE PART 2 OF 2. A first tutor writes part 1 (the big idea, the topics explained from zero, English from the material) at the same moment. Do NOT repeat those; write ONLY the sections below.${scope}
 
-${TEACH}
-
-${QUALITY}
+${STUDY_BAR}
 
 OUTPUT FORMAT — plain text, ${hasTraps ? "exactly two parts separated by marker lines" : "ONE part after one marker line"}, nothing before the first marker, no code fences, no JSON:
 ===EXPLANATION===
@@ -497,7 +503,7 @@ ${hasMain ? `${H.exam}
 - 3 to 6 bullets: how exams test this content (question types) and what the examiner wants.
 1. 3 to 5 numbered steps: a small decision framework (ABCs, Maslow, assess before you intervene, safety first, scope of practice, acute before chronic …) applied to THIS content.
 ${H.must}
-- A compact checklist of everything worth memorizing from the material (ranges, signs, drugs and antidotes, actions, priorities): one fact per line, **English term** first, then its meaning.
+- A high-yield cheat sheet, not a second explanation: the 10 to 15 most testable facts, one terse line each (**English term** — the key fact in a few words).
 ` : ""}${hasTraps ? `${H.memo}
 > 3 to 5 short English sentences that sum up the key rules (one per line, each starting with "> "), each followed by its translation on the next line (a normal line, no marker).
 
@@ -520,9 +526,7 @@ export function buildStudyLessonPrompt({ profile, history, extra, chips, words }
 ${MATERIAL}
 YOU WRITE THE WHOLE LESSON IN ONE ANSWER: the explanation AND the traps. Write ONLY the sections below.
 
-${TEACH}
-
-${QUALITY}
+${STUDY_BAR}
 
 OUTPUT FORMAT — plain text, exactly two parts separated by marker lines, nothing before the first marker, no code fences, no JSON:
 ===EXPLANATION===
@@ -544,7 +548,7 @@ ${H.exam}
 - 3 to 6 bullets: how exams test this content (question types) and what the examiner wants.
 1. 3 to 5 numbered steps: a small decision framework (ABCs, Maslow, assess before you intervene, safety first, scope of practice, acute before chronic …) applied to THIS content.
 ${H.must}
-- A compact checklist of everything worth memorizing from the material (ranges, signs, drugs and antidotes, actions, priorities): one fact per line, **English term** first, then its meaning.
+- A high-yield cheat sheet, not a second explanation: the 10 to 15 most testable facts, one terse line each (**English term** — the key fact in a few words).
 ${H.memo}
 > 3 to 5 short English sentences that sum up the key rules (one per line, each starting with "> "), each followed by its translation on the next line (a normal line, no marker).
 
@@ -555,6 +559,97 @@ TRICKS:
 Length: aim for about ${words} words in total — as deep as the quality bar requires, never padded. Skip nothing important, but never pad.
 ${styleTail(chips, extra, profile)}${linkBlock(history, "material", extra)}${ARABIC_RULE}Start directly with ===EXPLANATION===.`,
     user: "Write the whole lesson for the study material.",
+  };
+}
+
+/* ───────────── WHAT THE MATERIAL NEEDS (v3.86) ─────────────
+   The single request for material that is NOT a lecture: questions to solve, a riddle, a book / paper to review, a talk that only needs a summary.
+   Same renderer, same layout rules, same two-part output (===EXPLANATION=== / ===TRICKS===), same closed world — only the task and the headings change.
+   The intent comes from lib/intent.js (the student can change it). */
+const INTENT_BAR = `• The material may be a transcript: drop the speaker's asides, jokes, administrative remarks, sponsor reads and local non-scientific names.
+• No persona: begin with the content. No greeting, no role-play. Keep exact facts, units and numbers; never invent.`;
+const INTENT_SPEC = {
+  solve: {
+    task: "THE MATERIAL IS QUESTIONS, EXERCISES, CASES OR CALCULATIONS (written, or read aloud in a video). Solve every one of them.",
+    body: `## 🧾 المطلوب
+- One bullet per question or problem: its number and what is asked, in one short line (keep the data and numbers exactly).
+## ✅ الحل خطوة بخطوة
+- For EACH question, in order: a line "**س<number>**", then numbered steps of the reasoning (say WHY for each step; show every calculation on its own line), then a line "**الإجابة:** …" in bold with the final answer (units included).
+- If the material itself gives an answer, use it only after checking it: if it looks wrong, say so in one line and give the corrected answer with the reason.
+## 🔍 تأكد من الإجابة
+- 2 to 5 bullets: a quick check (substitute back, a second route, a sanity range, the tempting option you rejected and why).`,
+    tricks: `TRICKS:
+- 3 to 5 bullets, each like "**Trap name:** short explanation" — the usual mistakes on this kind of question.`,
+  },
+  puzzle: {
+    task: "THE MATERIAL IS A RIDDLE, BRAIN TEASER OR LOGIC PUZZLE. Solve it with careful reasoning.",
+    body: `## 🧩 اللغز بصيغة واضحة
+- The givens, the rules and exactly what is asked, in plain Arabic (add nothing, drop nothing).
+## 🧠 نفكّر خطوة خطوة
+1. 4 to 10 numbered steps; each step uses ONE given and says what it rules in or out; no jumps.
+## ✅ الحل
+- The answer in one bold line, then 1 to 3 lines on why it is the only one (or say that several answers fit and which is the most reasonable).
+## 🔍 اختبار الحل
+- Check the answer against EVERY given, one bullet each. If one fails, redo the reasoning before you write.`,
+    tricks: `TRICKS:
+(leave this part empty: write the marker line and nothing after it)`,
+  },
+  review: {
+    task: "THE MATERIAL IS A BOOK, CHAPTER, SCIENTIFIC PAPER, REPORT OR LONG ARGUMENT. Review it critically, as a careful reader would.",
+    body: `## 📖 بيتكلم عن إيه؟
+- 2 to 4 bullets: the subject, the question or thesis, and who it is written for.
+## 🗝️ الأفكار والادعاءات الأساسية
+- 4 to 8 bullets: each key claim in one line; say whether the material itself gives evidence for it.
+## 🔬 الأدلة والمنهج
+- How the claims are supported (data, sample, method, examples, authorities), in simple words; the strengths and the limits (small sample, no control group, opinion stated as fact, missing data …) — ONLY what the material shows.
+## ⚖️ تقييم نقدي
+- What is convincing, what is weak or missing, and 2 questions a careful reader would ask the author. Never judge beyond what the material allows.
+## 🎯 تستفيد منه إزاي
+- 3 to 5 bullets: how to use it, and when not to rely on it.`,
+    tricks: `TRICKS:
+- 4 to 8 bullets, one terse line each: the points worth remembering from the material (**term** — the point).`,
+  },
+  summary: {
+    task: "THE MATERIAL (a talk, interview, news item, vlog or discussion) ONLY NEEDS A SHORT, FAITHFUL SUMMARY. Do not teach it and do not add a lesson.",
+    body: `## 🎯 الفكرة في جملتين
+- Two short sentences: what it is about and the main message.
+## 🧩 أهم النقاط
+- 5 to 10 bullets in the order of the material, one line each; keep key numbers and terms exact.
+## 🔎 تفاصيل تستحق الانتباه
+- 0 to 4 bullets: numbers, warnings or claims worth checking. Omit this heading when there is nothing.`,
+    tricks: `TRICKS:
+(leave this part empty: write the marker line and nothing after it)`,
+  },
+};
+export function buildIntentPrompt(intent, { profile, history, extra, chips, words }) {
+  const spec = INTENT_SPEC[intent];
+  if (!spec) throw new Error(`unknown intent: ${intent}`);
+  return {
+    system: `You are a careful, clear private tutor for an Egyptian Arabic speaker. Write in the student's Egyptian Arabic dialect; technical and English terms stay in English letters, in **bold** the first time.
+
+CLOSED WORLD: work ONLY from the material. Do not add facts, numbers, citations or steps it does not contain (the app adds verified reference cards). If something needed is missing from the material, say exactly what is missing in one line instead of guessing.
+
+${MATERIAL.replace("STUDY MATERIAL", "MATERIAL").replace(" — NOT a single exam question", "")}
+${spec.task}
+
+${INTENT_BAR}
+
+OUTPUT FORMAT — plain text, exactly two parts separated by marker lines, nothing before the first marker, no code fences, no JSON:
+===EXPLANATION===
+(the sections below)
+===TRICKS===
+(the last part)
+
+${LAYOUT}
+
+EXPLANATION — use exactly these headings, in this order:
+${spec.body}
+
+${spec.tricks}
+
+Length: aim for about ${words} words in total, never padded.
+${styleTail(chips, extra, profile)}${linkBlock(history, "material", extra)}${ARABIC_RULE}Start directly with ===EXPLANATION===.`,
+    user: "Write the answer for the material.",
   };
 }
 
@@ -579,9 +674,7 @@ export function buildStudyHeadPrompt({ profile, history, extra, chips, words }) 
 ${MATERIAL}
 You write the FIRST PART of a lesson. Other tutors write the topics, the exam part and the traps at the same moment from the same material. Do NOT write those.
 
-${TEACH}
-
-${QUALITY}
+${STUDY_BAR}
 
 OUTPUT FORMAT — plain text, no code fences, no JSON. Your answer has TWO steps, in this order.
 
@@ -620,9 +713,7 @@ ${MATERIAL}
 YOU WRITE ONE SLICE OF THE LESSON.
 ${scope}
 
-${TEACH}
-
-${QUALITY}
+${STUDY_BAR}
 
 OUTPUT FORMAT — plain text, exactly two parts separated by marker lines, nothing before the first marker, no code fences, no JSON, NO headings of your own (the app adds the section headings):
 ===BASICS===
@@ -633,7 +724,7 @@ OUTPUT FORMAT — plain text, exactly two parts separated by marker lines, nothi
 ${LAYOUT}
 
 ===BASICS=== — go through your topics in THEIR OWN ORDER, topic by topic. For each topic: **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero with an everyday analogy; then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts (signs and symptoms, causes, normal ranges, drugs, clinical actions) — each fact on its own line, English first. If the material has tables, lists or numbers in your topics, keep every number exactly and explain what it means in practice.
-===MUST=== — a compact checklist of everything worth memorizing from YOUR topics (ranges, signs, drugs and antidotes, actions, priorities): one fact per line, a "- " bullet, **English term** first, then its meaning.
+===MUST=== — a high-yield cheat sheet of YOUR topics, not a second explanation: only the most testable facts (the whole lesson keeps about 10 to 15), a "- " bullet each, one terse line (**English term** — the key fact in a few words).
 
 Length: aim for about ${words} words in ===BASICS=== and about ${mustWords} words in ===MUST=== — as deep as the quality bar requires, never padded. Skip nothing important, but never pad.
 ${styleTail(chips, extra, profile)}${linkBlock(history, "material", extra)}${ARABIC_RULE}Start directly with ===BASICS===.`,
@@ -650,9 +741,7 @@ export function buildStudyTailPrompt({ profile, history, extra, chips, words }) 
 ${MATERIAL}
 YOU WRITE THE LAST PART OF A LESSON. Other tutors write the big idea, the topics explained from zero and the must-memorize checklist at the same moment. Do NOT write or repeat those: write ONLY the sections below.
 
-${TEACH}
-
-${QUALITY}
+${STUDY_BAR}
 
 OUTPUT FORMAT — plain text, exactly three parts separated by marker lines, nothing before the first marker, no code fences, no JSON:
 ===EXAM===

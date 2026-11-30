@@ -198,13 +198,22 @@ async function extractText(file) {
 
 const clean = (t) => String(t).replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{4,}/g, "\n\n\n").trim();
 
+/* v3.85 · a YouTube link → one text item, exactly like a recording (the video is read ONCE; every later request carries text) */
+export async function readLink(url, opts = {}) {
+  const { transcribeVideoLink } = await import("./videolink.js");
+  const r = await transcribeVideoLink(url, { apiKey: opts.apiKey, signal: opts.signal, onStatus: opts.onStatus, onProgress: opts.onProgress, deps: opts.deps });
+  const t = clean(r.text);
+  const it = { id: uid(), t: "text", name: `يوتيوب · ${r.id}`, size: t.length, label: "VIDEO", text: t.slice(0, MAX_TEXT), truncated: t.length > MAX_TEXT, audio: true, video: true, url: r.url };
+  return { ...it, prov: provenanceOf(it) };
+}
+
 /* ── one file → one item (throws a readable message) ── */
 export async function readItem(file, opts = {}) {
   const id = uid();
   /* v3.41 · a recording is heard ONCE and becomes a plain text item: every later request (analysis, chat, exam) carries text, never the audio (lib/audio.js) */
   if (isAudio(file)) {
     const { transcribeAudio } = await import("./audio.js");
-    const r = await transcribeAudio(file, { apiKey: opts.apiKey, signal: opts.signal, onStatus: opts.onStatus });
+    const r = await transcribeAudio(file, { apiKey: opts.apiKey, signal: opts.signal, onStatus: opts.onStatus, onProgress: opts.onProgress });
     const t = clean(r.text);
     const it = { id, t: "text", name: file.name || "تسجيل صوتي", size: file.size, label: "AUDIO", text: t.slice(0, MAX_TEXT), truncated: t.length > MAX_TEXT, audio: true };
     return { ...it, prov: provenanceOf(it) };
@@ -236,7 +245,9 @@ export async function readFiles(files, current = [], opts = {}) {
   const errors = [];
   for (const f of [...files]) {
     if (items.length >= MAX_ITEMS) { errors.push(`الحد الأقصى ${MAX_ITEMS} ملفات في المرة.`); break; }
-    try { items.push(await readItem(f, opts)); } catch (e) { errors.push(`${f.name || "ملف"}: ${e.message}`); }
+    if (opts.signal && opts.signal.aborted) break;
+    try { items.push(await readItem(f, opts)); }
+    catch (e) { if (e && e.name === "AbortError") break; errors.push(`${f.name || "ملف"}: ${e.message}`); }     // v3.84.8: the student's cancel is not an error message
   }
   const over = totalBytes(items) > MAX_TOTAL;
   if (over) errors.push(`الحجم الكلي كبير (${mb(totalBytes(items))} ميجا) والحد ${mb(MAX_TOTAL)} ميجا. شيل ملف أو اتنين.`);

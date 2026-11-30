@@ -16,9 +16,10 @@
 
 const RATE = 16000;
 export const PACK = {
-  bitrate: 32000,                 // bits per second of the packed speech
+  bitrate: 24000,                 // v3.84.8: bits per second of the packed speech (wideband speech stays transparent at 16–24 kbps; was 32 kbps)
   minBytes: 3 * 1024 * 1024,      // below this the upload is quick anyway (≈ 20 s at 1.1 Mbit/s): do not spend CPU
-  maxBytes: 100 * 1024 * 1024,    // reading it for cutting must fit in memory
+  maxBytes: 150 * 1024 * 1024,    // v3.84.8: was 100 MiB, so a «100 MB» lecture (≈ 100.1 MiB) was silently NOT packed and went up raw. Now equal to the app's own limit (audio.js MAX_AUDIO):
+                                  //   mp3 / wav / m4a are cut by reading headers and slices only, so the size of the file no longer decides the memory used
   pieceSecs: 240,                 // one decoded piece (bounds memory: 4 min of 44.1 kHz stereo ≈ 85 MB as float)
   pieceBytes: 3 * 1024 * 1024,
   wholeMax: 12 * 1024 * 1024,     // formats that cannot be cut (flac, aiff …) are decoded whole only up to this size
@@ -121,15 +122,38 @@ export function mp3Ranges(u8, { pieceBytes = PACK.pieceBytes, pieceSecs = PACK.p
   return frames >= 10 ? ranges : null;
 }
 
+/* v3.84.8 · the same cut for a File that is NOT read whole: one window of ≈ one piece at a time (a 100 MB mp3 used to be pulled into memory twice just to find frame boundaries) */
+export async function mp3RangesOfFile(file, { pieceBytes = PACK.pieceBytes, pieceSecs = PACK.pieceSecs, signal } = {}) {
+  let pos = 0;
+  const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
+  if (head.length > 10 - 1 && head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) pos = 10 + ((head[6] << 21) | (head[7] << 14) | (head[8] << 7) | head[9]);
+  const ranges = []; let frames = 0;
+  while (pos < file.size) {
+    if (signal && signal.aborted) throw abortError();
+    const win = new Uint8Array(await file.slice(pos, Math.min(file.size, pos + pieceBytes + 16384)).arrayBuffer());
+    const r = mp3Ranges(win, { pieceBytes, pieceSecs });
+    if (!r || !r.length) { if (!ranges.length) return null; break; }
+    const atEnd = pos + win.length >= file.size;
+    const take = atEnd && r.length === 1 ? r[0] : r[0];
+    ranges.push([pos + take[0], pos + take[1]]); frames += 10;
+    const next = pos + take[1];
+    if (next <= pos) break;
+    pos = next;
+    if (atEnd && r.length === 1) break;
+  }
+  return frames >= 10 ? ranges : null;
+}
+
 /* WAV → [{ head, from, to }] pieces of the PCM data, each needing its own 44-byte header (null when the header is not plain RIFF/WAVE) */
-export function wavPieces(u8, { pieceSecs = PACK.pieceSecs } = {}) {
+export function wavPieces(u8, { pieceSecs = PACK.pieceSecs, total = 0 } = {}) {
+  const end = total > 0 ? total : u8.length;                    // `u8` may be only the head of a big file; `total` is the real size
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), tag = (o) => String.fromCharCode(u8[o], u8[o + 1], u8[o + 2], u8[o + 3]);
   if (u8.length < 44 || tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
   let o = 12, fmt = null, data = null;
   while (o + 8 <= u8.length) {
     const id = tag(o), size = dv.getUint32(o + 4, true);
     if (id === "fmt ") fmt = { code: dv.getUint16(o + 8, true), ch: dv.getUint16(o + 10, true), rate: dv.getUint32(o + 12, true), align: dv.getUint16(o + 20, true), bits: dv.getUint16(o + 22, true) };
-    if (id === "data") { data = { from: o + 8, to: Math.min(u8.length, o + 8 + size) }; break; }
+    if (id === "data") { data = { from: o + 8, to: Math.min(end, o + 8 + size) }; break; }
     o += 8 + size + (size & 1);
   }
   if (!fmt || !data || !fmt.align || !fmt.rate || ![1, 3].includes(fmt.code)) return null;     // plain PCM / float only
@@ -240,20 +264,22 @@ const toMono16k = (buf) => {
   return resample(mono, buf.sampleRate, RATE);
 };
 
-/* the pieces (lazy: each is read only when it is decoded) → [{ read: async () => ArrayBuffer }] or null when the file cannot be handled */
-async function plan(file) {
+/* the pieces (lazy: each is read only when it is decoded) → { pieces: [{ read }] } or { reason } when the file cannot be handled.
+   v3.84.8: mp3 and wav are planned from headers / windows only (never `file.arrayBuffer()` of the whole recording); every «no» carries its reason for the debug log. */
+async function plan(file, signal) {
   const e = ext(file.name), t = String(file.type || "").toLowerCase(), whole = [{ read: () => file.arrayBuffer() }];
+  const orWhole = (why) => (file.size <= PACK.wholeMax ? { pieces: whole } : { reason: why });
   if (e === "mp3" || e === "mpga" || t === "audio/mpeg" || t === "audio/mp3") {
-    const r = mp3Ranges(new Uint8Array(await file.arrayBuffer()));
-    return r ? r.map(([a, b]) => ({ read: () => file.slice(a, b).arrayBuffer() })) : file.size <= PACK.wholeMax ? whole : null;
+    const r = await mp3RangesOfFile(file, { signal });
+    return r ? { pieces: r.map(([a, b]) => ({ read: () => file.slice(a, b).arrayBuffer() })) } : orWhole("mp3-not-cuttable-and-too-big-to-decode-whole");
   }
   if (e === "wav" || e === "wave" || t === "audio/wav" || t === "audio/x-wav" || t === "audio/wave") {
-    const u8 = new Uint8Array(await file.arrayBuffer()), p = wavPieces(u8);
-    return p ? p.map(({ head, from, to }) => ({ read: async () => { const o = new Uint8Array(44 + to - from); o.set(head, 0); o.set(u8.subarray(from, to), 44); return o.buffer; } })) : file.size <= PACK.wholeMax ? whole : null;
+    const head = new Uint8Array(await file.slice(0, 256 * 1024).arrayBuffer()), p = wavPieces(head, { total: file.size });
+    return p ? { pieces: p.map(({ head: h, from, to }) => ({ read: async () => { const body = new Uint8Array(await file.slice(from, to).arrayBuffer()), o = new Uint8Array(44 + body.length); o.set(h, 0); o.set(body, 44); return o.buffer; } })) } : orWhole("wav-not-plain-pcm-and-too-big-to-decode-whole");
   }
-  if (e === "m4a" || e === "mp4" || e === "m4b" || t === "audio/mp4" || t === "audio/x-m4a" || t === "audio/m4a") {
-    const moov = await readMoov(file), m = moov && parseMoov(moov);
-    if (!m) return file.size <= PACK.wholeMax ? whole : null;
+  if (e === "m4a" || e === "mp4" || e === "m4b" || e === "aac" || t === "audio/mp4" || t === "audio/x-m4a" || t === "audio/m4a" || t === "audio/aac") {
+    const moov = e === "aac" ? null : await readMoov(file), m = moov && parseMoov(moov);
+    if (!m) return orWhole(e === "aac" ? "raw-aac-adts-cannot-be-cut-and-too-big-to-decode-whole" : "m4a-fragmented-or-unsupported-and-too-big-to-decode-whole");
     const per = Math.max(1, Math.round((PACK.pieceSecs * m.rate) / 1024)), out = [];
     for (let i = 0; i < m.frames.length; i += per) {
       const fr = m.frames.slice(i, i + per), lo = fr[0].off, hi = fr[fr.length - 1].off + fr[fr.length - 1].size;
@@ -265,28 +291,37 @@ async function plan(file) {
         return o.buffer;
       } });
     }
-    return out;
+    return { pieces: out };
   }
-  if (["ogg", "oga", "opus", "weba", "webm", "amr", "3gp", "3ga", "wma", "caf"].includes(e)) return null;   // already compact, or not something this can cut
-  return file.size <= PACK.wholeMax ? whole : null;                       // flac / aiff / unknown: only when small enough to decode whole
+  /* ogg / opus / webm / amr … are containers this module cannot cut without a demuxer; decoding a long one whole would need hundreds of MB of RAM.
+     Honest outcome: small ones are decoded whole and packed, a big one is sent as it is (it is usually Opus/Vorbis already: compact) and the reason is logged. */
+  if (["ogg", "oga", "opus", "weba", "webm", "amr", "3gp", "3ga", "wma", "caf"].includes(e)) return { reason: "container-already-compact-or-not-cuttable" };
+  return orWhole("unknown-format-cannot-be-cut-and-too-big-to-decode-whole");       // flac / aiff / unknown: only when small enough to decode whole
 }
 
 /* the recording → { blob, before, after, secs } as 16 kHz mono Ogg Opus; null = "send the original" (never throws, except for the student's own cancel) */
-export async function packAudio(file, { signal, onStatus = () => {}, deps = {} } = {}) {
+export async function packAudio(file, { signal, onStatus = () => {}, onProgress = () => {}, onReport = () => {}, deps = {} } = {}) {
   const d = { Enc: globalThis.AudioEncoder, Data: globalThis.AudioData, ctx: defaultCtx, ...deps };
+  const t0 = Date.now();
+  /* v3.84.8: a null result is never silent any more — `onReport({ ok:false, reason, before })` says why the original goes up (the app writes it to the debug log) */
+  const skip = (reason, extra = {}) => { try { onReport({ ok: false, reason, before: file && file.size, ms: Date.now() - t0, ...extra }); } catch (e) { /* ignore */ } return null; };
   try {
-    if (!d.Enc || !d.Data || !file || file.size < PACK.minBytes || file.size > PACK.maxBytes) return null;
+    if (!file) return null;
+    if (!d.Enc || !d.Data) return skip("no-webcodecs");
+    if (file.size < PACK.minBytes) return skip("small-file");
+    if (file.size > PACK.maxBytes) return skip("over-pack-limit");
     const cfg = { codec: "opus", sampleRate: RATE, numberOfChannels: 1, bitrate: PACK.bitrate };
     let use = { ...cfg, opus: { application: "voip", signal: "voice", complexity: 5 } };
     if (d.Enc.isConfigSupported) {
       let s = await d.Enc.isConfigSupported(use).catch(() => null);
       if (!s || !s.supported) { use = cfg; s = await d.Enc.isConfigSupported(use).catch(() => null); }
-      if (!s || !s.supported) return null;
+      if (!s || !s.supported) return skip("opus-config-unsupported");
     }
-    const pieces = await plan(file);
-    if (!pieces || !pieces.length) return null;
+    const pl = await plan(file, signal);
+    if (!pl.pieces || !pl.pieces.length) return skip(pl.reason || "no-pieces");
+    const pieces = pl.pieces;
     const ctx = d.ctx();
-    if (!ctx) return null;
+    if (!ctx) return skip("no-audio-context");
 
     const packets = []; let head = null, failed = null, samples = 0;
     const enc = new d.Enc({
@@ -301,26 +336,35 @@ export async function packAudio(file, { signal, onStatus = () => {}, deps = {} }
     try {
       for (let i = 0; i < pieces.length; i++) {
         if (signal && signal.aborted) throw abortError();
-        onStatus(`بيصغّر الصوت قبل الرفع عشان يترفع أسرع… ${Math.round((i / pieces.length) * 100)}%`);
-        const mono = toMono16k(await decode(ctx, await pieces[i].read()));
+        const frac = i / pieces.length;
+        onStatus(`جاري ضغط الصوت لتسريع الرفع... ${Math.round(frac * 100)}%`); onProgress({ stage: "packing", frac });
+        let mono;
+        try { mono = toMono16k(await decode(ctx, await pieces[i].read())); }
+        catch (e) { return skip("decode-failed", { piece: i, of: pieces.length, error: String((e && e.message) || e).slice(0, 120) }); }
         for (let o = 0; o < mono.length; o += RATE) {
           if (failed) throw failed;
-          while (enc.encodeQueueSize > 40) { await sleep(4); if (failed) throw failed; }
+          if (signal && signal.aborted) throw abortError();
+          while (enc.encodeQueueSize > 40) { await sleep(4); if (failed) throw failed; if (signal && signal.aborted) throw abortError(); }
           const block = mono.subarray(o, Math.min(mono.length, o + RATE));
           const ad = new d.Data({ format: "f32", sampleRate: RATE, numberOfFrames: block.length, numberOfChannels: 1, timestamp: Math.round(((samples + o) * 1e6) / RATE), data: block });
-          enc.encode(ad); ad.close();
+          try { enc.encode(ad); } finally { ad.close(); }     // v3.84.8: the AudioData is released the moment it is handed over, even when encode() throws
         }
-        samples += mono.length;
+        samples += mono.length; mono = null;
       }
       await enc.flush();
+    } catch (e) {
+      if (e && e.name === "AbortError") throw e;
+      return skip("encoder-failed", { error: String((e && e.message) || e).slice(0, 120) });
     } finally { try { enc.close(); } catch (e) { /* ignore */ } try { ctx.close(); } catch (e) { /* ignore */ } }
-    if (failed || !packets.length) return null;
+    if (failed || !packets.length) return skip("encoder-failed", { error: failed ? String(failed.message || failed).slice(0, 120) : "no-packets" });
 
     const blob = oggOpusFile(packets, { head, inputSamples: samples });
-    if (blob.size > file.size * PACK.minGain) return null;                // not clearly smaller (the original was already compact)
-    return { blob, before: file.size, after: blob.size, secs: Math.round(samples / RATE) };
+    if (blob.size > file.size * PACK.minGain) return skip("not-clearly-smaller", { after: blob.size });       // the original was already compact
+    const res = { blob, before: file.size, after: blob.size, secs: Math.round(samples / RATE) };
+    try { onReport({ ok: true, before: res.before, after: res.after, secs: res.secs, bitrate: PACK.bitrate, ms: Date.now() - t0 }); } catch (e) { /* ignore */ }
+    return res;
   } catch (e) {
     if (e && e.name === "AbortError") throw e;
-    return null;
+    return skip("unexpected-error", { error: String((e && e.message) || e).slice(0, 120) });
   }
 }

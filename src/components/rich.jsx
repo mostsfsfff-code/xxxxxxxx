@@ -4,7 +4,8 @@ import { hasArabic, wordLines, parseWord } from "../lib/parse.js";
 import { speak, warm, cycleSpeed, useSpeechState, useSpeed } from "../lib/speech.js";
 import { fixText } from "../lib/text.js";
 import { layout, dirFor, splitMixed } from "../lib/emphasis.js";
-import { parseBlocks } from "../lib/blocks.js";
+import { parseBlocks, quoteText } from "../lib/blocks.js";
+const noRawQuote = (s) => { const q = quoteText(s); return q === null ? s : q; };
 import { useLinks, findLinked, titleOf } from "../lib/linkctx.js";
 import { useVocab, setLevel, removeWord, vocabKey } from "../lib/vocab.js";
 
@@ -168,7 +169,7 @@ function Block({ b }) {
     case "num":
       return <div className="num" dir={dirOf(b.s)}><b>{b.n}</b>{splitMixed(b.s).length < 2 ? <p><Inline text={b.s} /></p> : <div className="ml">{splitMixed(b.s).map((x, i) => <p key={i} className="ml-l" dir={dirOf(x)}><Inline text={x} /></p>)}</div>}</div>;
     case "quote":
-      return <div className="quote"><span><Inline text={b.s} /></span><SpeakBtn text={b.s} label="اسمع الجملة" /></div>;
+      return <div className="quote" role="note" data-kind="blockquote"><span><Inline text={noRawQuote(b.s)} /></span><SpeakBtn text={noRawQuote(b.s)} label="اسمع الجملة" /></div>;      /* v3.84.8: a quote is a visual block; its «>» marker is never printed */
     case "tip":
       return <Lines s={b.s} cls="tip" />;
     case "trans":

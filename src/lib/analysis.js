@@ -8,7 +8,7 @@
    / study-summary stage. See config.js for quota and request-count behaviour. */
 
 import { MODES, LESSON_MODE, LESSON_SLICES, SLICE_MIN_PAGES, CONTRACT, contractEnabled, FLAGS } from "./config.js";
-import { buildOcrPrompt, buildOneCallPrompt, headingsFor, buildWordsPrompt, buildSolvePrompt, buildLessonPrompt, buildLessonAPrompt, buildLessonBPrompt, buildStudySummaryPrompt, buildStudyLessonPrompt, buildStudyAPrompt, buildStudyBPrompt, buildStudyHeadPrompt, buildStudySlicePrompt, buildStudyTailPrompt, studyHeadings, buildContractOncePrompt, buildContractRepairPrompt } from "./prompts.js";
+import { buildOcrPrompt, buildOneCallPrompt, headingsFor, buildWordsPrompt, buildSolvePrompt, buildLessonPrompt, buildLessonAPrompt, buildLessonBPrompt, buildStudySummaryPrompt, buildStudyLessonPrompt, buildStudyAPrompt, buildStudyBPrompt, buildStudyHeadPrompt, buildStudySlicePrompt, buildStudyTailPrompt, buildIntentPrompt, studyHeadings, buildContractOncePrompt, buildContractRepairPrompt } from "./prompts.js";
 import { createSlicedLesson, shouldSlice } from "./lessonflow.js";
 import { fixText, ARABIC_RULE } from "./text.js";
 import { cleanOcr, cleanWords, cleanBrief, splitReason } from "./parse.js";
@@ -35,6 +35,8 @@ import { runOneCall, planFor } from "./one-call.js";
 import { levelFor } from "./think-router.js";
 import { matchTerms, glossaryBlock } from "./nursing-dict.js";
 import { composeLesson, makeBrief, postCheck, reviewConcern } from "./one-call-check.js";
+import { tidyStudy } from "./studyhygiene.js";
+import { isIntent } from "./intent.js";
 import { polishReply } from "./one-call-polish.js";
 import { rateQuestion, TIER_WORDS } from "./difficulty.js";
 import { REWRITE_AT, allowRetry } from "./guard.js";
@@ -81,8 +83,9 @@ export function takeBriefLevel(raw) {
   return { level: m ? m[1].toLowerCase() : null, text: String(raw || "").replace(/^[ \t]*LEVEL[ \t]*:.*$/gim, "").replace(/\n{3,}/g, "\n\n").trim() };
 }
 
-export function createAnalysis({ kind = "question", history, dataUrl, doc, extra, chips, apiKey, modeId, withWords = true, profile: profileArg, onUpdate, onDone, onError, onNotice, onTrust }) {
+export function createAnalysis({ kind = "question", intent: intentArg, history, dataUrl, doc, extra, chips, apiKey, modeId, withWords = true, profile: profileArg, onUpdate, onDone, onError, onNotice, onTrust }) {
   const L = kind === "lesson";                 // study material (books, notes, slides, pasted text) instead of one exam question
+  const intent = L && isIntent(intentArg) && intentArg !== "explain" ? intentArg : null;     // v3.86: what the material needs (solve / puzzle / review / summary); null = the full study lesson
   let mode = MODES[modeId] || MODES.balanced;                 // the mode the student picked (balanced / deep)
   let wordsCap = L ? { a: Math.round(mode.write.words.a * 1.7), b: Math.round(mode.write.words.b * 1.4) } : mode.write.words;
   const lists = getModelLists(apiKey);
@@ -498,7 +501,8 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
       const partialWarning = final && failure
         ? "\n\n## ⚠️ الإجابة غير مكتملة\nتعذر إكمال جزء من التحليل بسبب خطأ أثناء التوليد. لا تعتمد هذا النص كإجابة نهائية؛ أعد المحاولة أو استخدم مصدرًا موثوقًا/مراجعًا مختصًا."
         : "";
-      return { explanation: (r.explanation || (final ? "" : null)) ? `${r.explanation || ""}${partialWarning}` : (final ? partialWarning : null), tricks: r.tricks };
+      const ex = (r.explanation || (final ? "" : null)) ? `${r.explanation || ""}${partialWarning}` : (final ? partialWarning : null);
+      return { explanation: L ? tidyStudy(ex, { final, must: !intent }) : ex, tricks: r.tricks };      // v3.84.8: study lessons only (no greeting, no raw markdown, a cheat sheet that is one)
     };
     const emit = (final) => {
       if (over || sig.aborted) return;
@@ -523,7 +527,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
             maxOut: mode.write.maxOut + mode.solve.maxOut, idleMs: mode.solve.idleMs, firstMs: mode.solve.firstMs }
         : L ? (mode.writeA || mode.write) : mode.write;
       const handoff = /APPLICATION CALCULATION AUDIT/.test(String(brief || "")) ? "" : preflightCalculationHandoff;
-      const prompt = L ? buildStudyLessonPrompt({ profile: prof(), history, extra, chips, words }) : buildLessonPrompt({ history, brief, extra, chips, words, calculationHandoff: handoff, compact: !!mode.compact });
+      const prompt = L ? (intent ? buildIntentPrompt(intent, { profile: prof(), history, extra, chips, words }) : buildStudyLessonPrompt({ profile: prof(), history, extra, chips, words })) : buildLessonPrompt({ history, brief, extra, chips, words, calculationHandoff: handoff, compact: !!mode.compact });
       stageWithSpecialized(`lesson${brief ? "B" : "X"}:${mode.id}`, cfg, prompt, sig, (full, m) => {
         text = full; model = m; emit(false);
       }).then((res) => {
@@ -579,7 +583,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
       let text = out.filter(Boolean).join("\n");
       if (final && failure) text += "\n\n## ⚠️ الإجابة غير مكتملة\nتعذر إكمال جزء من التحليل بسبب خطأ أثناء التوليد. لا تعتمد هذا النص كإجابة نهائية؛ أعد المحاولة أو استخدم مصدرًا موثوقًا/مراجعًا مختصًا.";
       const tricks = (S.combined ? seg("m", final) : seg("t", final)).tricks;
-      return { explanation: text || (final ? (failure ? "## ⚠️ الإجابة غير مكتملة\nتعذر إكمال التوليد؛ أعد المحاولة." : "") : null), tricks };
+      return { explanation: L ? tidyStudy(text, { final }) || (final ? (failure ? "## ⚠️ الإجابة غير مكتملة\nتعذر إكمال التوليد؛ أعد المحاولة." : "") : null) : text || (final ? (failure ? "## ⚠️ الإجابة غير مكتملة\nتعذر إكمال التوليد؛ أعد المحاولة." : "") : null), tricks };
     };
     const chars = () => S.a.length + S.m.length + S.t.length;
     const emit = (final) => {
@@ -701,7 +705,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
       const b = splitReason(S.b, final);
       const withB = final || S.aDone || !!S.aFail;
       const text = withB ? [a, b.explanation].filter(Boolean).join("\n") : a;
-      return { explanation: text || (final ? "" : null), tricks: b.tricks };
+      return { explanation: (L ? tidyStudy(text, { final }) : text) || (final ? "" : null), tricks: b.tricks };
     };
     const chars = () => S.a.length + S.b.length;
     const emit = (final) => {
@@ -767,7 +771,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
   }
 
   /* ── reason, SLICED (long study material): plan → several tutors write their topics at the same moment (lib/lessonflow.js) ── */
-  const sliced = L && LESSON_MODE !== "single" && shouldSlice({ doc, slices: LESSON_SLICES, minPages: SLICE_MIN_PAGES });
+  const sliced = L && !intent && LESSON_MODE !== "single" && shouldSlice({ doc, slices: LESSON_SLICES, minPages: SLICE_MIN_PAGES });
   function runReasonSliced() {
     live.reason?.abort();
     const flow = createSlicedLesson({
@@ -990,7 +994,7 @@ export function createAnalysis({ kind = "question", history, dataUrl, doc, extra
   const dispatchReason = () => {
     if (sliced) runReasonSliced();
     else if (FLAGS.oneCall && !L) runReasonOne();
-    else if (LESSON_MODE === "single" || mode.single) runReasonSingle();
+    else if (intent || LESSON_MODE === "single" || mode.single) runReasonSingle();      // v3.86: a non-lecture intent is always ONE request
     else if (LESSON_MODE === "split") runReasonSplit();
     else runReasonFast();
   };

@@ -94,7 +94,7 @@ const COMMON_CAPS = new Set(["NOT", "AND", "THE", "FOR", "ALL", "ANY", "IV", "IM
 export const HIGH_RISK = new Set(["dose", "list", "number", "absolute", "function", "clinical_rule"]);
 export const SAFETY_CRITICAL = new Set(["dose"]);
 const RX = {
-  analogy: /\b(?:like an?|as if|imagine|think of (?:it|this|them) as|analogy|picture a)\b|(?:^|\s)(?:تخيّل|تخيل|كأن|كإن|يشبه|بيشبه|تشبيه|شبه)(?:\s|$)|(?:^|\s)زي\s+(?!ما\b)(?:ال|حد|كده)/i,
+  analogy: null,    // v3.84.8: not a single regex any more — see isAnalogy() below (strict opt-in + exemplification guard)
   mnemonic: /\bmnemonic\b|\bacronym\b|\bstands? for\b|\bremember\b.{0,30}\b(?:as|with)\b|\brhyme\b|💡|حفظها|اختصار|حيلة للحفظ|قافية/i,
   framework: /\bframework\b|\bstep[- ]by[- ]step (?:approach|method)\b|\b(?:\w\W{0,2}){3,}→\s*\w|خطوات التفكير|إطار|اطار|نموذج التفكير|\b\d[- ]step\b/i,
   dose: /\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|μg|g|ml|mL|units?|IU|mEq|mmol)\b(?!\s*\/\s*(?:dL|L)\b).{0,40}\b(?:per|every|daily|bid|tid|qid|q\d+h|once|twice|dose|dosage|maximum|max)\b|\b(?:doses?|dosages?|contraindicat\w*|antidote|overdose|do not give|never give|allerg\w*|interaction)\b|جرعة|الجرعه|مضاد استطباب|ممنوع (?:مع|في)|ترياق|حساسية من|تداخل دوائي/i,
@@ -104,12 +104,57 @@ const RX = {
   function: /\b(?:makes?|produces?|secretes?|stores?|synthesi[sz]es?|releases?|absorbs?|digests?|filters?|pumps?|regulates?|converts?|transports?|breaks? down|concentrates?)\b|بيصنع|بتصنع|بيفرز|بتفرز|بيخزن|بتخزن|بيمتص|بتمتص|بيهضم|بينتج|بتنتج|بيفرّز|بيحوّل/i,
   clinical_rule: /\b(?:first|priority|best|next|should|must|initial(?:ly)?|contraindicated|indicated|delegat\w+|assign\w*|report|notify|call the (?:provider|physician|doctor)|isolation|precautions?|airway|criteria|guideline|algorithm|screen\w*)\b|أول حاجة|الأولوية|لازم|يتبلغ|يتفوض|عزل|احتياطات/i,
 };
-export function classify(s) {
+
+/* ───────────── v3.84.8 · the analogy box is STRICT OPT-IN ─────────────
+   Before: any sentence with «زي ال…» / «like a» / «يشبه» went to the «🧩 تشبيهات (للفهم بس، مش للحفظ)» box, so exam facts written as an EXAMPLE
+   («النفايات الخطرة زي الـ sharps», «في عبوات محكمة زي الـ Safety box») were labelled «not for memorizing» and torn out of their section.
+   Now a sentence is an analogy only when it says so itself:
+     1. it STARTS with the tag the prompts ask for («تشبيه:» · ««تشبيه:»» · «Analogy:»), or
+     2. it contains an explicit figurative frame that cannot be an enumeration («زي ما تكون…» · «زي كأن…» · «كأنه / كأنها…» · «تخيل إن…» · «تخيّل أن…» ·
+        «imagine that…» · «think of X as / like Y» · «as if…»).
+   Everything else is science and stays in the explanation. The guard below stops a frame from stealing a sentence that really gives examples.
+   No word list of any subject: only the grammar of «example» vs «picture it as». */
+const TAG_START = /^[^\p{L}\p{N}]*(?:تشبيه|Analogy)\s*[:：]/iu;
+const DIA = "[\\u064B-\\u0652\\u0640]*";
+const FRAMES = [
+  /(?:^|\s)زي\s+ما\s+تكون(?=\s|$)/,
+  /(?:^|\s)زي\s+كأن(?:ه|ها|ك)?(?=\s|$)/,
+  /(?:^|[\s("«])ك[أإ]ن(?:ه|ها|ك|نا|هم|ني)?(?=\s|$)/,
+  new RegExp(`(?:^|\\s)تخ${DIA}ي${DIA}ل(?:ي)?\\s+(?:إن|ان|أن|انك|إنك|أنك|إنه|انه|أنه|لو)(?=\\s|$)`),
+  /\bimagine\s+(?:that|a|an|you|your|if|being)\b/i,
+  /\bthink of\b(?:\s+[\w'’-]+){0,7}?\s+(?:as|like)\b/i,
+  /\bpicture\s+(?:a|an|it|yourself)\b/i,
+  /\bas if\b/i,
+];
+/* a «زي / مثل» (or «such as / e.g.») that introduces REAL examples: a Latin term, an «ال» + Latin term, or an enumeration with commas */
+const EX_MARK = /(?:^|\s)(?:زي|زيّ|مثل|مثلا|مثلاً)(?=\s)|\b(?:such as|e\.g\.|for example)(?=\s)/gi;
+export function isExemplification(sentence) {
+  const t = String(sentence || "").replace(/\*\*/g, "");
+  EX_MARK.lastIndex = 0;
+  let m;
+  while ((m = EX_MARK.exec(t))) {
+    const tail = t.slice(m.index + m[0].length).trim();
+    if (/^(?:ما|كأن|كإن|لو|إن|ان|أن)(?=\s|$)/.test(tail)) continue;                 // «زي ما تكون / زي كأن» is a figurative frame, not an example
+    if (/^(?:ال|الـ)?\s*[A-Za-z]/.test(tail)) return true;                              // «زي الـ sharps» · «مثل Safety box» · «such as insulin»
+    const upToEnd = tail.split(/[.!?؟؛]/)[0];
+    if ((upToEnd.match(/[,،]/g) || []).length >= 1 && /[,،]\s*\S+/.test(upToEnd)) return true;      // «مثل الإبر، الشفرات، الأمبولات»
+  }
+  return false;
+}
+export function isAnalogy(sentence) {
+  const t = String(sentence || "").trim();
+  if (!t) return false;
+  if (TAG_START.test(t)) return true;                                                  // the writer labelled it: always honoured
+  if (!FRAMES.some((re) => re.test(t))) return false;                                  // not an explicit figurative frame: science, stays in the explanation
+  return !isExemplification(t);
+}
+
+export function classify(s, { skipAnalogy = false } = {}) {
   const t = String(s || "");
   if (RX.dose.test(t)) return "dose";
   if (RX.mnemonic.test(t) && !/\bremember (?:that|to)\b/i.test(t)) return "mnemonic";
   if (RX.framework.test(t)) return "framework";
-  if (RX.analogy.test(t)) return "analogy";
+  if (!skipAnalogy && isAnalogy(t)) return "analogy";
   if (RX.list.test(t)) return "list";
   if (RX.number.test(t)) return "number";
   if (RX.absolute.test(t)) return "absolute";
@@ -126,6 +171,31 @@ export function honestTitle(title, { coverage = false, lang = "ar" } = {}) {
   const stripped = t.replace(CLAIM_TITLE, "").replace(/\s{2,}/g, " ").replace(/^[\s\-–:،,]+|[\s\-–:،,]+$/g, "");
   const tag = lang === "en" ? "what the material covered" : "اللي المادة غطّته";
   return stripped ? `${stripped} — ${tag}` : tag;
+}
+
+
+/* v3.84.8 · ORPHAN / CONTEXT GUARD. A sentence is never moved out of the explanation when its removal would leave the page broken:
+     • the next sentence / line depends on it («الإجابة: …», «Answer: …», or starts with a connector such as «وبالتالي» / «so»)
+     • it is the only content under a sub-heading (the heading would be left empty)
+     • it is a numbered step whose neighbours are numbered steps (the sequence would have a hole)
+   The sentence then stays where it is (the analogy box is a convenience, never worth a broken lesson). */
+const DEPENDENT_NEXT = /^[^\p{L}\p{N}]*(?:الإجابة|الاجابة|الإجابه|الاجابه|الجواب|الحل|الشرح|التفسير|answer|solution|rationale|explanation)\s*[:：]/iu;
+const CONNECTOR_NEXT = /^[^\p{L}\p{N}]*(?:وبالتالي|ولذلك|وبعدين|بعدين|ثم|لذلك|عشان كده|علشان كده|يعني|وده|وكده|therefore|thus|so|then|because|which means)(?=[\s,،:]|$)/iu;
+const nonBlank = (lines, from, step) => { for (let k = from; k >= 0 && k < lines.length; k += step) if (lines[k].raw.trim()) return lines[k]; return null; };
+const NUMBERED = /^\s*\d+[.)]\s+/;
+export function orphanRisk(lines, li, si) {
+  const L = lines[li];
+  const nextSame = L.sentences[si + 1];
+  const nextLine = nextSame === undefined ? nonBlank(lines, li + 1, 1) : null;
+  const nextText = nextSame !== undefined ? nextSame : nextLine && !nextLine.heading ? (nextLine.sentences[0] || nextLine.body) : "";
+  if (nextText && (DEPENDENT_NEXT.test(nextText) || CONNECTOR_NEXT.test(nextText))) return true;
+  if (L.sentences.length === 1) {
+    const prev = nonBlank(lines, li - 1, -1), next = nonBlank(lines, li + 1, 1);
+    const isLabel = (x) => x && (x.heading || /^\s*(?:\*\*[^*]{1,80}\*\*|[^\n]{1,80}[:：])\s*$/.test(x.raw));
+    if (isLabel(prev) && (!next || next.heading || isLabel(next))) return true;                // the sub-heading would be empty
+    if (NUMBERED.test(L.raw) && ((prev && NUMBERED.test(prev.raw)) || (next && NUMBERED.test(next.raw)))) return true;   // a hole in the sequence
+  }
+  return false;
 }
 
 /* ── 4+5 · the whole pass ──
@@ -145,8 +215,10 @@ export function analyze(text, opts = {}) {
     const L = lines[li];
     if (L.heading || !L.sentences.length) { layout.push({ raw: L.raw }); continue; }
     const keep = [];
-    for (const s of L.sentences) {
-      const kind = classify(s);
+    for (let si = 0; si < L.sentences.length; si++) {
+      const s = L.sentences[si];
+      let kind = classify(s), keptAnalogy = false;
+      if (kind === "analogy" && orphanRisk(lines, li, si)) { kind = classify(s, { skipAnalogy: true }); keptAnalogy = true; }   // v3.84.8: never leave an orphan behind
       /* no source text at all is NOT "from the source": origin stays unknown, so an invented mnemonic / framework is removed instead of waved through */
       const o = idx ? originOf(s, idx) : { score: 0, anchors: 0, added: null };
       let origin = o.added === null ? "unknown" : o.added ? "added" : "source";
@@ -156,6 +228,7 @@ export function analyze(text, opts = {}) {
         if (key.some((w) => !idx.uni.has(w.toLowerCase()))) origin = "added";
       }
       const item = { id: `s${id++}`, line: li, sentence: s, kind, origin, overlap: Math.round(o.score * 100) / 100 };
+      if (keptAnalogy) item.keptAnalogy = true;
       if (opts.locate && origin === "source") { const pv = opts.locate(s); if (pv) item.prov = pv; }
       if (kind === "analogy") { analogies.push(item); continue; }            // never in the body: goes to the analogy box
       if (kind === "mnemonic" && origin !== "source" && !opts.known?.(s) && inventedAcronym(s, defined)) { stripped.push({ ...item, reason: "invented-acronym" }); continue; }

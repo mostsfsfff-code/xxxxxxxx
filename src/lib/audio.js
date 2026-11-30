@@ -23,10 +23,12 @@
 
 import { runTask, getModelLists } from "./gemini.js";
 import { orderForTask } from "./quota.js";
-import { uploadToGoogle, FILES_ENABLED, looksLikeFileError } from "./gfiles.js";
+import { uploadToGoogle, FILES_ENABLED, looksLikeFileError, recallUpload, rememberUpload, forgetUpload } from "./gfiles.js";
 import { store } from "./storage.js";
 import { AUDIO_MIME, isAudioFile, mimeFor } from "./audio-types.js";
 import { packAudio } from "./audiopack.js";
+import { createAudioProgress } from "./audio-progress.js";
+import { debugLog } from "./debuglog.js";
 
 export const MAX_AUDIO = 150 * 1024 * 1024;       // bytes of the recording itself (≈ 2.5 h at 128 kbps; Google's own limit is 9.5 h)
 const INLINE_MAX = 12 * 1024 * 1024;              // bigger than this can only travel through the Files API (a request body is limited to ~20 MB)
@@ -149,30 +151,43 @@ export const looksLikeFormatError = (e) => {
     && !/api key|quota|rate|busy|overload|exhausted|timeout|مفيش اتصال/i.test(m);
 };
 
-/* the transcript of one recording.  → { text, truncated?, cached, via: "native" | "wav" }   (throws a message written for the student) */
-export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {}, deps = {} } = {}) {
-  const d = { run: runTask, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, ...deps };
+/* the transcript of one recording.  → { text, truncated?, cached, via: "native" | "wav" }   (throws a message written for the student)
+   v3.84.8 · `onProgress({ stage, pct, stagePct, label, detail })` reports ONE honest bar for the whole job (audio-progress.js):
+   packing → uploading → processing (Google: PROCESSING → ACTIVE) → transcribing → ready. 100 % exists only at «ready». `onStatus(label)` keeps working as before.
+   One AbortSignal stops every stage: the compression loop, the upload (XHR abort), the ACTIVE polling and the transcription request. */
+export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {}, onProgress = () => {}, deps = {} } = {}) {
+  const d = { run: runTask, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, recall: recallUpload, remember: rememberUpload, forget: forgetUpload, log: debugLog, ...deps };
+  const aborted = () => { if (signal && signal.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
   if (!apiKey) throw new Error("الصوت بيتحوّل لنص بـ Google Gemini، ومحتاج مفتاح. أضف مفتاح من أيقونة 🔑.");
   if (file.size > MAX_AUDIO) throw new Error(`الملف الصوتي كبير (${Math.round(file.size / 1048576)} ميجا) والحد ${Math.round(MAX_AUDIO / 1048576)} ميجا. قسّمه أو قصّه.`);
   if (file.size < 1024) throw new Error("الملف الصوتي فاضي أو تالف.");
+  aborted();
+
+  const willPack = !!deps.pack || (typeof globalThis.AudioEncoder !== "undefined" && file.size >= 3 * 1024 * 1024);
+  const prog = createAudioProgress({ packing: willPack, emit: (p) => { onStatus(p.detail && p.stage !== "packing" && p.stage !== "ready" ? `${p.label} (${p.detail})` : p.label); onProgress(p); } });
 
   const fp = await fingerprint(file);
+  aborted();
   const hit = await d.cache.get(fp);
-  if (hit) { onStatus("الصوت ده اتفرّغ قبل كده، بنجيبه من الذاكرة (من غير توكنز) ✓"); return { text: hit.text, truncated: !!hit.truncated, cached: true, via: hit.via || "native" }; }
+  if (hit) { prog.ready("الصوت ده اتفرّغ قبل كده، بنجيبه من الذاكرة (من غير توكنز) ✓"); return { text: hit.text, truncated: !!hit.truncated, cached: true, via: hit.via || "native" }; }
 
   /* where the recording travels: a link (big files, uploaded once straight from the File) or inline (small ones) */
   let uploaded = false;
-  const partsFor = async (blob, mime) => {
+  const partsFor = async (blob, mime, { fresh = false } = {}) => {
+    aborted();
     if (d.uploads && blob.size >= MIN_UPLOAD) {
       try {
-        onStatus("بيرفع الصوت…");
-        const mb = (n) => (n / 1048576).toFixed(1);
-        let last = 0;
-        const onProgress = (done, total) => { const t = Date.now(); if (t - last < 400 && done < total) return; last = t; onStatus(`بيرفع الصوت… ${Math.round((done / total) * 100)}% (${mb(done)} من ${mb(total)} ميجا)`); };
-        const f = await d.upload({ apiKey, mimeType: mime, blob, name: (file.name || "audio").slice(0, 100), signal, onProgress, activeWaitMs: 90000 });
-        if (f && f.fileUri) { uploaded = true; return [{ fileData: { mimeType: f.mimeType || mime, fileUri: f.fileUri } }, { text: AUDIO_USER }]; }
+        const ukey = `audio:${fp}:${blob.size}`;                      // the SAME bytes (original or packed) are never uploaded twice
+        const known = fresh ? null : d.recall(ukey, apiKey);
+        if (known && known.fileUri) { uploaded = true; d.log("audio-upload", { reused: true, bytes: blob.size }); return [{ fileData: { mimeType: known.mimeType || mime, fileUri: known.fileUri } }, { text: AUDIO_USER }]; }
+        prog.uploading(0, blob.size);
+        const onUp = (done, total) => prog.uploading(done, total);
+        const onProc = (st) => prog.processing(st.waitedMs || 0);
+        const f = await d.upload({ apiKey, mimeType: mime, blob, name: (file.name || "audio").slice(0, 100), signal, onProgress: onUp, onProcessing: onProc, activeWaitMs: 90000 });
+        if (f && f.fileUri) { uploaded = true; try { d.remember(ukey, apiKey, f); } catch (e) { /* memory only */ } return [{ fileData: { mimeType: f.mimeType || mime, fileUri: f.fileUri } }, { text: AUDIO_USER }]; }
       } catch (e) {
         if (e && e.name === "AbortError") throw e;
+        d.log("audio-upload", { failed: String((e && e.message) || e).slice(0, 120) });
         /* the upload failed: a small file still goes inline; a big one cannot */
       }
     }
@@ -183,7 +198,10 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
 
   /* a rough length from the size (128 kbps ≈ 16 KB/s) only to set patient timeouts: Google reads audio fast, but the first word comes after it has heard it */
   const secs = Math.min(3 * 3600, file.size / 16000);
+  const expectedChars = Math.round(secs * 14);
   const call = async (parts) => {
+    aborted();
+    prog.transcribing(0, expectedChars);
     const lists = d.lists(apiKey);
     const models = orderForTask(apiKey, "audio", [...new Set([...(lists.fast || []), ...(lists.pro || [])])]);
     const r = await d.run({
@@ -191,7 +209,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       spec: { levels: ["medium"], budget: 1024 }, maxOut: 60000,
       firstMs: Math.round(Math.min(300000, 60000 + secs * 100)), idleMs: 90000,
       noHedge: true, signal,
-      onText: (full) => onStatus(`بيفرّغ الصوت… (${String(full || "").length} حرف)`),
+      onText: (full) => prog.transcribing(String(full || "").length, expectedChars),
     });
     return r && typeof r === "object" ? r.text : r;
   };
@@ -203,20 +221,25 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     catch (e) {
       if (e && e.name === "AbortError") throw e;
       if (uploaded && looksLikeFileError(e)) {      // Google cannot use the link (another key, expired): once more, inline when it fits, otherwise a fresh upload
-        parts = blob.size <= INLINE_MAX ? [{ inlineData: { mimeType: mime, data: await readB64(blob) } }, { text: AUDIO_USER }] : await partsFor(blob, mime);
+        try { d.forget(`audio:${fp}:${blob.size}`); } catch (e2) { /* ignore */ }
+        parts = blob.size <= INLINE_MAX ? [{ inlineData: { mimeType: mime, data: await readB64(blob) } }, { text: AUDIO_USER }] : await partsFor(blob, mime, { fresh: true });
         raw = await call(parts);
       } else throw e;
     }
     return { raw, via };
   };
 
-  /* v3.42 · the upload is the slow part: shrink to 16 kHz mono Opus first (null = send the original as before) */
+  /* v3.42 · the upload is the slow part: shrink to 16 kHz mono Opus first (null = send the original as before). v3.84.8: the outcome (sizes or the reason for the fallback) goes to the debug log */
   let res, packed = null;
-  try { packed = await d.pack(file, { signal, onStatus }); } catch (e) { if (e && e.name === "AbortError") throw e; packed = null; }
+  const onReport = (r) => d.log("audio-pack", r.ok
+    ? { before: r.before, after: r.after, ratio: Math.round((r.after / r.before) * 100) / 100, secs: r.secs, kbps: Math.round((r.bitrate || 0) / 1000), ms: r.ms }
+    : { fallback: r.reason, before: r.before, ...(r.error ? { error: r.error } : {}), ...(r.piece !== undefined ? { piece: r.piece, of: r.of } : {}) });
+  try { packed = await d.pack(file, { signal, onReport, onStatus: () => {}, onProgress: (p) => prog.packing(p.frac) }); } catch (e) { if (e && e.name === "AbortError") throw e; packed = null; d.log("audio-pack", { fallback: "pack-threw", error: String((e && e.message) || e).slice(0, 120) }); }
+  aborted();
   if (packed && packed.blob) {
-    try { onStatus(`الصوت اتصغّر من ${(packed.before / 1048576).toFixed(1)} لـ ${(packed.after / 1048576).toFixed(1)} ميجا`); res = await attempt(packed.blob, "audio/ogg", "packed"); }
-    catch (e) { if (!(e && e.name !== "AbortError" && looksLikeFormatError(e))) throw e; res = null; }    // Google refused the packed file's format → the original goes as before
-  }
+    try { prog.packed(packed.before, packed.after); res = await attempt(packed.blob, "audio/ogg", "packed"); }
+    catch (e) { if (!(e && e.name !== "AbortError" && looksLikeFormatError(e))) throw e; res = null; d.log("audio-pack", { fallback: "google-refused-packed-format" }); }    // Google refused the packed file's format → the original goes as before
+  } else prog.skipPacking();
 
   const native = mimeFor(file);
   if (res) { /* done */ }
@@ -236,5 +259,6 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   if (!hasSpeech(text)) throw new Error("مفيش كلام مسموع في الملف الصوتي ده (أو الصوت مش واضح). التطبيق بيفرّغ الكلام بس، مش الأصوات زي نبض القلب أو الموسيقى.");
   const rec = { text, via: res.via, at: Date.now() };
   await d.cache.set(fp, rec);
+  prog.ready();
   return { text, cached: false, via: res.via };
 }

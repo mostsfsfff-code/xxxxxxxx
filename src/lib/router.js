@@ -51,7 +51,7 @@ export function geminiLane(model) {
 const S = new Map();
 const st = (id) => {
   let s = S.get(id);
-  if (!s) { s = { inflight: 0, coolUntil: 0, fails: 0, deadUntil: 0, ttft: 0, ok: 0, learnedMax: 0, bias: 0 }; S.set(id, s); }
+  if (!s) { s = { inflight: 0, coolUntil: 0, fails: 0, deadUntil: 0, ttft: 0, ok: 0, learnedMax: 0, bias: 0, avoidUntil: 0, distress: 0 }; S.set(id, s); }
   return s;
 };
 export const __resetRouter = () => S.clear();
@@ -73,6 +73,7 @@ export function begin(id) {
 export function noteOk(id, ttftMs) {
   const s = st(id);
   s.fails = 0; s.coolUntil = 0; s.ok += 1;
+  s.avoidUntil = 0; s.distress = 0;                      // v3.84.8: a lane that answered is healthy again
   if (ttftMs > 0) s.ttft = s.ttft ? s.ttft * 0.65 + ttftMs * 0.35 : ttftMs;
 }
 
@@ -85,6 +86,22 @@ export function noteBusy(id, { status = 0, retryAfterMs = 0 } = {}) {
   const span = retryAfterMs > 0 ? base : Math.min(60000, base * 2 ** Math.min(4, s.fails - 1));
   s.coolUntil = _now() + Math.round(span);
 }
+
+/* v3.84.8 · SHARED DISTRESS MEMORY (the root cause of «503 after 4 s, then 120 s of silence on the SAME model»).
+   noteBusy() only cools a 5xx / silent lane for ~6 s. A lesson runs several stages (A, M, T, H, S, C, solve …) that start at different moments: the second stage
+   began after those 6 s, sent the same model the same request, and sat in its silence limit while a healthy sibling answered in 10 s.
+   A lane that answered 502 / 503 / 504 / 529 / 500 or stayed SILENT is now «avoided» for a long, escalating time, by EVERY stage of EVERY analysis (this module is the one shared
+   memory). Avoided is not dead: while any healthy lane exists the avoided one is skipped (readyLanes / pickable); when nothing else is left it is still used, so a
+   single-model setup is never starved. A good answer (noteOk) or a new key clears it. */
+export const DISTRESS_MS = { base: 45000, max: 240000 };
+export function noteDistress(id, { retryAfterMs = 0 } = {}) {
+  const s = st(id);
+  s.distress = (s.distress || 0) + 1;
+  const span = retryAfterMs > 0 ? Math.max(retryAfterMs, DISTRESS_MS.base) : Math.min(DISTRESS_MS.max, DISTRESS_MS.base * 2 ** Math.min(3, s.distress - 1));
+  s.avoidUntil = Math.max(s.avoidUntil || 0, _now() + Math.round(span));
+}
+export const isAvoided = (id) => (st(id).avoidUntil || 0) > _now();
+export const isDistressStatus = (status) => [500, 502, 503, 504, 529].includes(Number(status));
 
 /* v3.33 · the quota ledger (quota.js) knows this lane is at its per-minute wall for exactly `ms`: cool it for that long, WITHOUT counting a failure
    (a failure would double the next cool-down and push the lane down the ranking for something that was not its fault). Never shortens a longer cool-down. */
@@ -115,7 +132,7 @@ export function clearDead(prefix = "") {
 
 /* v3.34 · the key changed (the key ring moved to the next key): the "asleep" marks of the lanes were earned by the OLD key, so they are forgotten. */
 export function clearCool(prefix = "") {
-  for (const [id, s] of S) if (id.startsWith(prefix)) { s.coolUntil = 0; s.fails = 0; }
+  for (const [id, s] of S) if (id.startsWith(prefix)) { s.coolUntil = 0; s.fails = 0; s.avoidUntil = 0; s.distress = 0; }
 }
 
 /* a lane cannot answer for hours (404 · retired · daily quota · bad key) */
@@ -167,7 +184,8 @@ export function estimateTokens(system, parts, maxOut = 0) {
 const loadScore = (lane, index) => {
   const s = st(lane.id);
   const cool = s.coolUntil > _now() ? 1000 + (s.coolUntil - _now()) / 1000 : 0;
-  return cool + s.inflight * 10 + s.fails * 4 + Math.min(8, s.ttft / 2500) + index * 2 + (s.bias || 0) + (s.health || 0);
+  const avoid = (s.avoidUntil || 0) > _now() ? 500 : 0;        // v3.84.8: a lane in distress goes behind every healthy equal
+  return cool + avoid + s.inflight * 10 + s.fails * 4 + Math.min(8, s.ttft / 2500) + index * 2 + (s.bias || 0) + (s.health || 0);
 };
 
 /* same kind and (almost) same generation → interchangeable for quality purposes */
@@ -267,4 +285,11 @@ export function nextReadyIn(lanes) {
   if (!live.length) return Infinity;
   return Math.min(...live.map((l) => coolLeft(l.id)));
 }
-export const readyLanes = (lanes) => lanes.filter((l) => !isDead(l.id) && !isCooling(l.id));
+/* v3.84.8 · lanes that may be started now: not dead, not cooling, and — while at least one healthy lane exists — not in distress (see noteDistress) */
+export const readyLanes = (lanes) => {
+  const ok = lanes.filter((l) => !isDead(l.id) && !isCooling(l.id));
+  const fresh = ok.filter((l) => !isAvoided(l.id));
+  return fresh.length ? fresh : ok;
+};
+/* the same rule for ONE candidate that a running race wants to fail over to: `pool` is the lanes that race could still use */
+export const pickable = (lane, pool) => !isDead(lane.id) && !isCooling(lane.id) && (!isAvoided(lane.id) || !(pool || []).some((o) => o !== lane && !isDead(o.id) && !isCooling(o.id) && !isAvoided(o.id)));

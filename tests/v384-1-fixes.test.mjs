@@ -198,7 +198,9 @@ test("4d · THROUGH createAnalysis: an all-English reply earns ONE rewrite and t
     const out = await analyse({ key });
     assert.deepEqual(reasonCalls().map((l) => l.model), ["gemini-3.5-flash-lite", "gemini-3.6-flash"], "one rewrite, no more");
     assert.deepEqual(out.done.reason.firstIssues, ["language-quality"]);
-    assert.ok(out.reason.includes("أنهي تدخل الممرضة تتوقعه الأول؟") && out.reason.includes("تشبيه:"));
+    assert.ok(out.reason.includes("أنهي تدخل الممرضة تتوقعه الأول؟"));
+    /* v3.84.8: a line the writer TAGGED «تشبيه:» is now moved to the analogies box (before, the colon hid it from the extractor): it is in the lesson OR in the box, never lost */
+    assert.ok(out.reason.includes("تشبيه:") || out.trusts.some((x) => JSON.stringify(x).includes("زي عربية")), "the tagged analogy is kept somewhere");
     assert.ok(!/(^|\n)\d[A-Za-z]/.test(out.reason), "no glued numbering");
   } finally { C.FLAGS.oneCall = false; }
 });

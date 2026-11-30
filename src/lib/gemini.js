@@ -40,9 +40,9 @@
 import { mergeGrounding } from "./sources.js";
 import * as Ring from "./keyring.js";
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
-import { MODELS, ALLOWED_MODELS, assertModel, clampLevel, clampBudget } from "./models.js";
+import { MODELS, ALLOWED_MODELS, assertModel, clampLevel, clampBudget, isLessonTask, lessonFirstByteMs, lessonSilence } from "./models.js";
 import { HEDGING, MODEL_FAST, MODEL_PRO, GATEWAY_URL, GATEWAY_TOKEN, API_BASE_URL, NET, PAID, cap, SERVICE_TIER } from "./config.js";
-import { tierOf, taskClass, mediaOf, estimateTokens, tierStages, planLanes, hedgeDelayMs, nextReadyIn, readyLanes, begin as laneBegin, noteOk, noteBusy, noteDead, noteTooBig, noteSlow, clearDead as clearDeadLanes, clearCool as clearCoolLanes, coolFor, setBias, isDead, isCooling } from "./router.js";
+import { tierOf, taskClass, mediaOf, estimateTokens, tierStages, planLanes, hedgeDelayMs, nextReadyIn, readyLanes, begin as laneBegin, noteOk, noteBusy, noteDead, noteTooBig, noteSlow, clearDead as clearDeadLanes, clearCool as clearCoolLanes, coolFor, setBias, isDead, isCooling, noteDistress, isDistressStatus, pickable } from "./router.js";
 import { makeGuard, REWRITE_AT, allowRetry, PROOF_TASK } from "./guard.js";
 import { proofOn, allowProof, shouldProof, chunkForProof, parseProof, applyProof, PROOF_SYSTEM, PROOF_MS, smallKeyGate, proofBusy, proofStart, proofEnd, foldClaims, parseVerdicts, claimsGrounding } from "./proof.js";
 import { readSources } from "./sources.js";
@@ -616,6 +616,10 @@ async function attemptModelOnce({ apiKey, model, task, system, noSearchSystem, p
   /* v3.33 · how long is "silent for too long"? Once this key's typical first-answer time for this model and kind of job is known (quota.js), 8 times that (never under
      FIRST_FLOOR_MS): a request that has plainly stalled in Google's queue is given up on and re-sent elsewhere, instead of being waited on for the 60-240 s written for a slow day. */
   let strictFirst = false;
+  /* v3.84.8 · lesson path: the silence limit BEFORE the first sign of life is short and depends on the thinking level (models.js); the stream has no total limit.
+     `strictFirst` keeps that short window running until the first token / thought summary even after Google has sent the response headers (otherwise the generous
+     idle limit of the stage would apply to the silent gap between the headers and the first word). */
+  { const ls = lessonSilence({ task, spec, firstMs }); firstMs = ls.firstMs; if (ls.strictFirst) strictFirst = true; }
   { const typical = typicalTtft(apiKey, model, taskClass(task)); if (typical > 0) { const adapted = Math.max(FIRST_FLOOR_MS.v, typical * 8); if (adapted < firstMs) { firstMs = adapted; strictFirst = true; } } }
   const rungs = ladderFor(model, spec);
   let idx = Math.min(readMemo(model, task), rungs.length - 1);
@@ -623,6 +627,8 @@ async function attemptModelOnce({ apiKey, model, task, system, noSearchSystem, p
   let searching = !!search && Date.now() >= _noSearchUntil;       // Google Search grounding: the model looks the facts up before it answers (v3.34: unless Google just refused the tool)
   for (;;) {
     const body = { contents: [{ role: "user", parts }], generationConfig: genConfig(model, rungs[idx], maxOut, task, lpOn) };
+    /* v3.85 · a YouTube video costs ≈ 290 tokens per second at the default resolution (an hour ≈ 1 M): low resolution (≈ 100 per second) is plenty for speech + slides */
+    if (parts.some((p) => p && p.fileData && /(?:youtube\.com|youtu\.be)\//i.test(String(p.fileData.fileUri || "")))) body.generationConfig.mediaResolution = "MEDIA_RESOLUTION_LOW";
     /* a request that goes out WITHOUT the search tool must not tell the model to search: it would claim a search it never made */
     const sys = search && !searching && noSearchSystem ? noSearchSystem : system;
     if (sys) body.systemInstruction = { parts: [{ text: sys }] };
@@ -996,6 +1002,7 @@ async function runTaskOnce({ apiKey, moreKeys, models, task, system, noSearchSys
       if (isTransient(err)) {
         if (err.timeout || [500, 502, 503, 504, 529].includes(err.status)) noteHealth(apiKey, lane.model, true);
         noteBusy(lane.id, { status: err.status, retryAfterMs: err.retryAfterMs });
+        if (err.timeout || isDistressStatus(err.status)) noteDistress(lane.id, { retryAfterMs: err.status === 429 ? 0 : err.retryAfterMs });   // v3.84.8: shared by every stage: no healthy sibling is left idle while this one is asked again
         return false;
       }
       return true;                                                             // any other Gemini error (bad request …): retrying cannot change it
@@ -1016,7 +1023,7 @@ async function runTaskOnce({ apiKey, moreKeys, models, task, system, noSearchSys
     const finish = (fn, v) => { if (settled) return; settled = true; clearTimeout(hedgeTimer); stopAll(null); fn(v); };
     /* v3.33: `ready` was computed before this race began. A lane that has been set aside or put to sleep SINCE (a 429 on one name of the same quota, another request's
        failure) is skipped: calling it would only waste a request. If nothing else is left the race ends and the outer loop re-plans (and waits, as always). */
-    const nextLane = (pool) => pool.find((l) => !recs.some((r) => r.lane.id === l.id) && !isDead(l.id) && !isCooling(l.id));
+    const nextLane = (pool) => pool.find((l) => !recs.some((r) => r.lane.id === l.id) && pickable(l, pool.filter((o) => !recs.some((r) => r.lane.id === o.id))));
 
     const armHedge = (rec) => {
       clearTimeout(hedgeTimer);

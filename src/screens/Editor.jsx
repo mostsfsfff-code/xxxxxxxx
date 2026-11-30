@@ -9,7 +9,11 @@ import { CHIPS, MODES, sectionsFor, tasksFor, EMPTY_RESULT } from "../lib/config
 import { createAnalysis, TASK_KEYS } from "../lib/analysis.js";
 import TrustPanel from "../components/TrustPanel.jsx";
 import { createTracker, restartTask, snapshot, feed, settle, expectedMs, fmtRemaining } from "../lib/progress.js";
-import { readFiles, textItem, makeSource, itemsFromSaved, totalBytes, MAX_TOTAL, isAudio } from "../lib/docs.js";
+import { readFiles, readLink, textItem, makeSource, itemsFromSaved, totalBytes, MAX_TOTAL, isAudio } from "../lib/docs.js";
+import { parseYouTube } from "../lib/videolink.js";
+import { provenanceOf } from "../lib/provenance.js";
+import { INTENTS, SURE, localIntent, aiIntent, textOfItems } from "../lib/intent.js";
+import IntentPicker from "../components/IntentPicker.jsx";
 import ChatPanel from "../components/ChatPanel.jsx";
 import SourceBox from "../components/SourceBox.jsx";
 import { warmConnection } from "../lib/gemini.js";
@@ -320,6 +324,12 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
   }, []);
   /* v3.41: a recording takes a while to turn into text (one request): while it does, the screen says so and no second batch of files / the analysis can start (it would not include the recording) */
   const [reading, setReading] = useState("");
+  const [readingPct, setReadingPct] = useState(0);            // v3.84.8: one honest bar for pack → upload → Google processing → transcription (lib/audio-progress.js)
+  const [goWhenReady, setGoWhenReady] = useState(false);      // v3.84.8: «analyse as soon as the recording is ready»: one tap, no second wait in front of a disabled button
+  const readAbortRef = useRef(null);
+  /* v3.86 · what the material needs: free local guess at once, one tiny AI request only when unsure, the student can always change it */
+  const [intent, setIntent] = useState(null);
+  const userIntent = useRef(null);
   const readingRef = useRef(false);
   const addFiles = useCallback(async (files) => {
     const list = [...(files || [])];
@@ -327,18 +337,36 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
     if (readingRef.current) { setError({ msg: "استنى لما الصوت يخلص تفريغ، وبعدها أضف باقي الملفات." }); return; }
     const cur = itemsRef.current;
     const hasAudio = list.some(isAudio);
-    if (hasAudio) { readingRef.current = true; setReading("بيجهّز الصوت…"); }
+    const ctrl = new AbortController();
+    if (hasAudio) { readingRef.current = true; readAbortRef.current = ctrl; setReadingPct(0); setReading("بيجهّز الصوت…"); }
     try {
-      const { items: next, errors } = await readFiles(list, cur, { apiKey, onStatus: (m) => { if (hasAudio) setReading(m); } });
+      const { items: next, errors } = await readFiles(list, cur, { apiKey, signal: ctrl.signal, onStatus: () => {}, onProgress: (p) => { if (hasAudio) { setReading(p.detail && p.stage !== "packing" && p.stage !== "ready" ? `${p.label} · ${p.detail}` : p.label); setReadingPct(p.pct); } } });
       if (next.length !== cur.length) { applyItems(next); warmConnection(apiKey); }
       setError(errors.length ? { msg: errors.slice(0, 3).join("\n") } : null);
-    } finally { if (hasAudio) { readingRef.current = false; setReading(""); } }
+    } finally { if (hasAudio) { readingRef.current = false; readAbortRef.current = null; setReading(""); setReadingPct(0); } }
   }, [apiKey, applyItems]);
+  const cancelReading = useCallback(() => { setGoWhenReady(false); if (readAbortRef.current) readAbortRef.current.abort(); }, []);
+  /* v3.85 · a pasted YouTube link becomes a text item (the video is transcribed once, then it is study material like any other) */
+  const addLink = useCallback(async (url) => {
+    if (readingRef.current) { setError({ msg: "استنى لما الفيديو أو الصوت يخلص تفريغ، وبعدها أضف باقي الملفات." }); return; }
+    if (!apiKey) { setError({ msg: "محتاج تحط مفتاح Gemini الأول. دوس على أيقونة 🔑 فوق." }); onNeedKey(); return; }
+    const ctrl = new AbortController();
+    readingRef.current = true; readAbortRef.current = ctrl; setReadingPct(0); setReading("جاري فتح الفيديو من يوتيوب…");
+    try {
+      const it = await readLink(url, { apiKey, signal: ctrl.signal, onProgress: (p) => { setReading(p.detail && p.stage !== "ready" ? `${p.label} · ${p.detail}` : p.label); setReadingPct(p.pct); } });
+      const next = [...itemsRef.current, it];
+      if (totalBytes(next) > MAX_TOTAL) { setError({ msg: "الحجم الكلي كبير. شيل ملف أو اقصّ النص." }); return; }
+      applyItems(next); warmConnection(apiKey); setError(null);
+    } catch (e) { if (!(e && e.name === "AbortError")) setError({ msg: e.message || "مقدرتش أقرأ الفيديو ده." }); }
+    finally { readingRef.current = false; readAbortRef.current = null; setReading(""); setReadingPct(0); }
+  }, [apiKey, applyItems, onNeedKey]);
   const addText = useCallback((text) => {
+    const yt = parseYouTube(text);
+    if (yt) { addLink(yt.url); return; }
     const next = [...itemsRef.current, textItem(text, isLesson ? "نص الشرح" : "نص السؤال")];
     if (totalBytes(next) > MAX_TOTAL) { setError({ msg: "الحجم الكلي كبير. شيل ملف أو اقصّ النص." }); return; }
     applyItems(next); setError(null); warmConnection(apiKey);
-  }, [apiKey, applyItems, isLesson]);
+  }, [apiKey, applyItems, isLesson, addLink]);
   const removeItem = useCallback((id) => applyItems(itemsRef.current.filter((i) => i.id !== id)), [applyItems]);
   const clearItems = useCallback(() => applyItems([]), [applyItems]);
 
@@ -360,6 +388,30 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
 
   const toggleChip = (c) =>
     setChips((cur) => (cur.includes(c.id) ? cur.filter((x) => x !== c.id) : [...cur.filter((x) => x !== c.excludes), c.id]));
+
+  useEffect(() => {
+    if (!isLesson) return undefined;
+    const text = textOfItems(items);
+    if (!text.trim()) { userIntent.current = null; setIntent(null); return undefined; }
+    if (userIntent.current) { setIntent({ id: userIntent.current, by: "user", confidence: 1, reason: "" }); return undefined; }
+    const local = localIntent(text, { name: items[0] && items[0].name });
+    setIntent(local);
+    if (local.confidence >= SURE || !apiKey) return undefined;
+    const ctl = new AbortController();
+    aiIntent(text, { apiKey, signal: ctl.signal }).then((r) => { if (r && r.confidence >= 0.4 && !userIntent.current) setIntent(r); }).catch(() => {});
+    return () => ctl.abort();
+  }, [items, isLesson, apiKey]);
+  const pickIntent = useCallback((id) => { userIntent.current = id; setIntent({ id, by: "user", confidence: 1, reason: "" }); }, []);
+  /* the student corrected the transcript: the analysis and the chat use the corrected text */
+  const editItem = useCallback((id, text) => {
+    const next = itemsRef.current.map((it) => (it.id === id ? { ...it, text, size: text.length, prov: provenanceOf({ ...it, text }) } : it));
+    applyItems(next);
+  }, [applyItems]);
+  const analyzeRef = useRef(null);
+  useEffect(() => {      // v3.84.8: the recording finished → the analysis the student already asked for starts by itself
+    if (goWhenReady && !reading && items.length && analyzeRef.current) { setGoWhenReady(false); analyzeRef.current(); }
+    else if (goWhenReady && !reading && !items.length && !readingRef.current) setGoWhenReady(false);
+  }, [goWhenReady, reading, items]);
 
   /* ── progress clock (4×/s while anything is running) ── */
   useEffect(() => {
@@ -452,14 +504,14 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
   }, [sigNow, running]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const makeAnalysis = (hint) => createAnalysis({
-    kind, history, dataUrl: imageUrl, doc, extra: hint ? `${hint}` : instructions, chips, apiKey, modeId: mode, withWords: wordsOn,
+    kind, intent: isLesson && intent ? intent.id : undefined, history, dataUrl: imageUrl, doc, extra: hint ? `${hint}` : instructions, chips, apiKey, modeId: mode, withWords: wordsOn,
     onUpdate, onDone, onError, onNotice,
     onTrust: (t) => setTrust((o) => (t.phase === "final" || !o ? t : { ...o, ...t })),
   });
 
   /* several files, or a note that picks questions → first find the questions (one small request), then analyse each one alone */
   const analyze = async () => {
-    if (readingRef.current) return;     // v3.41: a recording is still being turned into text
+    if (readingRef.current) { setGoWhenReady(true); return; }     // v3.84.8: asked while the recording is still being prepared → it starts the moment it is ready (see the effect above): a recording is still being turned into text
     if (!items.length) { setError({ msg: isLesson ? "ارفع المادة أو الصق نصها الأول." : "ارفع السؤال (صورة أو ملف) أو اكتب نصه الأول." }); return; }
     if (!apiKey) { setError({ msg: "محتاج تحط مفتاح Gemini الأول. دوس على أيقونة 🔑 فوق." }); onNeedKey(); return; }
     if (isLesson || (items.length < 2 && !instructions.trim())) return analyzeOne();
@@ -486,6 +538,7 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
     }
   };
 
+  useEffect(() => { analyzeRef.current = analyze; });     // v3.84.8: always the latest closure for the «start when the recording is ready» effect
   const analyzeOne = (hint) => {
     an.current?.cancel();
     clearTimeout(timer.current); timer.current = 0; buf.current = {};
@@ -594,7 +647,7 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
       <div className="stack ed-grid">
         <aside className="ed-side">
         {/* 1 · the source: any files and/or typed text */}
-        <SourceBox kind={kind} items={items} imageUrl={imageUrl} busy={reading} onFiles={addFiles} onText={addText} onRemove={removeItem} onClear={clearItems} />
+        <SourceBox kind={kind} items={items} imageUrl={imageUrl} busy={reading} busyPct={readingPct} onCancelBusy={cancelReading} onEditItem={editItem} onFiles={addFiles} onText={addText} onRemove={removeItem} onClear={clearItems} />
 
         {/* the note: tells the AI WHICH questions / pages to work on, and any extra instruction */}
         <div>
@@ -648,9 +701,12 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
         </div>
 
         {!started && (
-          <button onClick={analyze} disabled={!items.length || !!reading || (batch && batch.phase !== "none")} className="btn btn-teal btn-go">
-            <Icon name="sparkles" size={24} /> {isLesson ? "اشرحلي المادة" : "حلّل السؤال"}
+          <>
+          {isLesson && !reading && <IntentPicker intent={intent} onPick={pickIntent} />}
+          <button onClick={analyze} disabled={(!items.length && !reading) || goWhenReady || (batch && batch.phase !== "none")} className="btn btn-teal btn-go">
+            <Icon name="sparkles" size={24} /> {goWhenReady ? "هيبدأ أول ما الصوت يجهز…" : reading ? (isLesson ? "اشرحلي أول ما الصوت يجهز" : "حلّل أول ما الصوت يجهز") : isLesson ? ((intent && INTENTS[intent.id] && INTENTS[intent.id].verb) || "اشرحلي المادة") : "حلّل السؤال"}
           </button>
+          </>
         )}
 
         {error && (

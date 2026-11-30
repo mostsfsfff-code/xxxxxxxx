@@ -38,6 +38,21 @@ export const clampBudget = (b) => Math.max(MIN_BUDGET, Number.isFinite(Number(b)
    these are the measured limits with room to spare (they are written for a thinking model that sends nothing until it has thought). */
 export const FIRST_BYTE_MS = { medium: 20800, high: 32500 };
 export const firstByteMs = (level) => FIRST_BYTE_MS[clampLevel(null, level)];
+/* v3.84.8 · FIRST-BYTE vs TOTAL, for every lesson / study request (lessonA · M · T · H · S · B · C and the silent solve).
+   The SILENCE limit before the first sign of life (a streamed token OR a thought summary: every study request asks for them) is a short, thinking-level-aware number.
+   The TOTAL duration of the stream has NO limit of its own: a one-hour lecture streams for minutes, and as long as tokens keep arriving the idle timer is re-armed.
+   Before this, the study stages carried the generous numbers written for the whole request (90 / 100 / 120 / 140 / 240 s) as their silence limit, so a model that had
+   already said 503 (or never started) cost 120 s before the healthy sibling was even asked. */
+export const LESSON_FIRST_BYTE_MS = { medium: 30000, high: 35000 };
+export const lessonFirstByteMs = (level) => LESSON_FIRST_BYTE_MS[clampLevel(null, level)];
+/* the tasks that belong to the lesson path (task names are `<stage>:<mode>` — see analysis.js / lessonflow.js). Tutor chat, topics, diagrams and the audio transcript keep their own timing. */
+export const isLessonTask = (task) => /^(lesson[A-Z][A-Za-z]*|solve|contract)(:|$)/.test(String(task || ""));
+/* the silence limit a request really gets: for a lesson task never more than the level's first-byte limit, and `strictFirst` keeps it running until the first token / thought summary */
+export function lessonSilence({ task, spec, firstMs }) {
+  if (!isLessonTask(task)) return { firstMs, strictFirst: false, level: null };
+  const level = ((spec && spec.levels) || []).includes("high") ? "high" : "medium", lim = lessonFirstByteMs(level);
+  return { firstMs: !(firstMs > 0) || firstMs > lim ? lim : firstMs, strictFirst: true, level };
+}
 export const IDLE_MS = 45000;           // silence AFTER the first byte
 export const TOTAL_MS = 240000;         // one attempt, start to end
 export const MAX_OUT = 16384;           // enough room for the hidden thinking AND the whole answer

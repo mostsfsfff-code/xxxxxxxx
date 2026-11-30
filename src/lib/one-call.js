@@ -11,6 +11,7 @@
 import { API_BASE, hdrs, apiError, abortError, timeoutError } from "./gemini.js";
 import { GATEWAY_URL } from "./config.js";
 import * as Ring from "./keyring.js";
+import { noteDistress, noteOk, isAvoided, isDistressStatus } from "./router.js";
 import { trackRequest, nextResetMs } from "./usage.js";
 import { noteSend, refundSend, noteQuotaError, paceMs, finishedToday, noteTtft, noteHealth } from "./quota.js";
 import { MODELS, LEVELS, BANNED_LEVELS, assertModel, isBannedModel, clampLevel, firstByteMs, IDLE_MS, TOTAL_MS, MAX_OUT } from "./models.js";
@@ -164,7 +165,9 @@ export async function runOneCall({ apiKey, system, parts, level = "medium", deep
     let pool = alive();
     if (!pool.length) break;
     /* quota.js as the pacer: take the first candidate that has room NOW; a candidate that is resting is passed over (never slept on) */
-    let c = pool.find((x) => !x.key || paceMs(x.key, x.model) === 0);
+    /* v3.84.8 · the distress memory is shared with the lesson engine (router.js): a model that just answered 5xx / stayed silent is asked LAST while a healthy one exists */
+    const paced = (x) => !x.key || paceMs(x.key, x.model) === 0;
+    let c = pool.find((x) => paced(x) && !isAvoided(`gemini:${x.model}`)) || pool.find(paced);
     if (!c) {
       const wait = Math.min(MAX_PACE_PAUSE_MS, Math.min(...pool.map((x) => paceMs(x.key, x.model))));
       if (waited || !(wait > 0)) c = pool[0];
@@ -183,6 +186,7 @@ export async function runOneCall({ apiKey, system, parts, level = "medium", deep
       if (!out || typeof out[ANSWER_FIELD] !== "string") throw Object.assign(new Error("رد غير مكتمل من النموذج. جرّب تاني."), { empty: true, busy: true, detail: `unreadable reply (${R.finish || "?"})` });
       const u = R.usage || {};
       if (c.key) { noteTtft(c.key, c.model, R.ttfbMs || R.ms, "solve"); noteHealth(c.key, c.model, false); }
+      noteOk(`gemini:${c.model}`, R.ttfbMs || 0);
       trace.attempts.push({ model: c.model, level: c.level, ok: true, ms: R.ms });
       return {
         out, text: R.text, model: c.model, level: clampLevel(c.model, c.level), partial: partial || R.finish === "MAX_TOKENS", finish: R.finish,
@@ -201,6 +205,7 @@ export async function runOneCall({ apiKey, system, parts, level = "medium", deep
         if (err.fatal) Ring.penalize(c.key, 24 * 3600e3, "bad");
         else if (err.daily) Ring.penalize(c.key, Math.max(60000, nextResetMs() - Date.now()), "day", "weak");
       }
+      if (err.timeout || isDistressStatus(err.status)) noteDistress(`gemini:${c.model}`);
       if (err.blocked || err.lint) throw err;                       // the same request would be refused again
       /* nothing to wait for: the loop simply goes on with the next candidate */
     }

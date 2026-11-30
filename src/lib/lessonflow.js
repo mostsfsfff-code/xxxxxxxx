@@ -17,6 +17,7 @@
    and can be tested with a fake `stage`.                                                                                       */
 
 /* ── how big is the material? (in "pages") ── */
+import { tidyStudy } from "./studyhygiene.js";
 export function estimatePages(doc) {
   if (!doc) return 1;
   const items = doc.kind === "bundle" ? doc.items || [] : [doc];
@@ -221,7 +222,7 @@ export function createSlicedLesson(deps) {
       if (s.text) out.push(s.text);
       if (!final && !s.done) break;                      // never show anything beyond a piece that is still being written
     }
-    const text = out.join("\n");
+    const text = tidyStudy(out.join("\n"), { final });          // v3.84.8: the joined head + slices + tail is cleaned once, as a whole
     return { explanation: text || (final ? "" : null), tricks };
   };
 

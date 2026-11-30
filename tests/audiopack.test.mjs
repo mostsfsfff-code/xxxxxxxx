@@ -84,7 +84,7 @@ test("packAudio: pieces are decoded one by one, fed as 16 kHz mono, and the resu
   const f = bigMp3(8), { stats, deps } = fakeEnv(), msgs = [];
   const r = await P.packAudio(f, { deps, onStatus: (m) => msgs.push(m) });
   assert.ok(r && r.blob.type === "audio/ogg" && r.after < r.before * 0.75, "smaller");
-  assert.equal(stats.cfg.sampleRate, 16000); assert.equal(stats.cfg.numberOfChannels, 1); assert.equal(stats.cfg.bitrate, 32000);
+  assert.equal(stats.cfg.sampleRate, 16000); assert.equal(stats.cfg.numberOfChannels, 1); assert.equal(stats.cfg.bitrate, 24000);
   assert.ok(stats.fed > 16000 * 30 && stats.closed === 1 && stats.ctxClosed);
   assert.ok(msgs.length > 1 && /%/.test(msgs[0]), "progress is reported");
 });

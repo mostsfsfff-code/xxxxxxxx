@@ -21,6 +21,9 @@ export const creep = (elapsedMs, tauMs = 20000) => Math.min(0.999, 1 - Math.exp(
 const mb = (n) => { const v = n / 1048576; return (v > 0 && v < 0.1 ? v.toFixed(2) : v.toFixed(1)); };
 /* the sentence the student reads once the compression is done; it stays visible (as `note`) for the rest of the job */
 export const packedMessage = (before, after) => `تم ضغط الصوت من ${mb(before)} ميجا إلى ${mb(after)} ميجا`;
+/* «ضغط 12ث · تفريغ 95ث · إعادات 1» — the real time of each stage, shown when the job is ready and written to the debug log */
+const secsText = (ms) => { const s = Math.max(0, ms) / 1000; return s < 10 ? s.toFixed(1) : String(Math.round(s)); };
+export const timingLine = ({ pack = 0, transcribe = 0, retries = 0 } = {}) => `ضغط ${secsText(pack)}ث · تفريغ ${secsText(transcribe)}ث · إعادات ${retries | 0}`;
 const clamp01 = (x) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
 
 export function createAudioProgress({ packing = true, emit = () => {}, now = () => Date.now() } = {}) {
@@ -55,10 +58,10 @@ export function createAudioProgress({ packing = true, emit = () => {}, now = () 
     transcribing: (chars = 0, expectedChars = 0) =>
       publish("transcribing", expectedChars > 0 ? Math.min(0.97, chars / expectedChars) : creep(chars, 12000), "جاري تفريغ المحاضرة الصوتية…", chars > 0 ? `${chars} حرف` : ""),
     /* v3.87 · a long recording is transcribed in parallel pieces: `fracs` = the progress (0–1) of every piece. The bar then has no upload / processing stage: transcribing fills 15–99 % */
-    chunks: (fracs) => {
+    chunks: (fracs, retries = 0) => {
       spans = { ...spans, transcribing: [spans.packing ? spans.packing[1] : 0, 99] };
       const n = fracs.length, done = fracs.filter((f) => f >= 1).length, sum = fracs.reduce((t, f) => t + clamp01(f), 0);
-      return publish("transcribing", n ? Math.min(0.97, sum / n) : 0, `جاري التفريغ المتوازي: ${done} من ${n} مقاطع...`);
+      return publish("transcribing", n ? Math.min(0.97, sum / n) : 0, `جاري التفريغ المتوازي: ${done} من ${n} مقاطع...`, retries > 0 ? `إعادات ${retries}` : "");
     },
     /* a stage with its own wording (e.g. opening a YouTube video: there is nothing to upload) */
     stage: (st, frac, label, detail = "") => publish(st, frac, label, detail),

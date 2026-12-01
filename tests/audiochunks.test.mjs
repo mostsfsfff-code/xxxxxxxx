@@ -4,23 +4,23 @@ import assert from "node:assert/strict";
 import * as C from "../src/lib/audiochunks.js";
 import * as P from "../src/lib/audiopack.js";
 import * as A from "../src/lib/audio.js";
-import { createAudioProgress } from "../src/lib/audio-progress.js";
+import { createAudioProgress, timingLine } from "../src/lib/audio-progress.js";
 
 const sil = (mid, len = 0.6) => ({ start: mid - len / 2, end: mid + len / 2, mid });
 
-test("plan: up to 12 min is NOT split; longer is cut near every 10-minute mark, inside a pause, with no overlap", () => {
-  assert.deepEqual(C.planChunks(720, [sil(600)]), []);
-  const plan = C.planChunks(1500, [sil(580), sil(1190), sil(300)]);
+test("plan: up to 6 min is NOT split; longer is cut near every 5-minute mark, inside a pause, with no overlap", () => {
+  assert.deepEqual(C.planChunks(360, [sil(300)]), []);
+  const plan = C.planChunks(750, [sil(290), sil(595), sil(100)]);
   assert.equal(plan.length, 3);
-  assert.deepEqual(plan.map((p) => [p.from, p.to, p.overlapBefore]), [[0, 580, 0], [580, 1190, 0], [1190, 1500, 0]]);
+  assert.deepEqual(plan.map((p) => [p.from, p.to, p.overlapBefore]), [[0, 290, 0], [290, 595, 0], [595, 750, 0]]);
+  const forty = C.planChunks(2400, []);
+  assert.equal(forty.length, 8, "a 40-minute lecture = 8 pieces of 5 minutes");
+  assert.ok(forty.every((p) => p.to - p.from <= 5 * 60 + 2 + 60));
 });
-test("plan: no pause near a mark → a hard cut with a 2 s overlap; a short tail joins the previous piece", () => {
-  const plan = C.planChunks(1500, []);
-  assert.deepEqual(plan.map((p) => [p.from, p.to, p.overlapBefore]), [[0, 600, 0], [598, 1200, 2], [1198, 1500, 2]]);
-  const tail = C.planChunks(1250, []);
-  assert.equal(tail.length, 2, "1250 s: the last 50 s are not a piece of their own");
-  assert.equal(tail[1].to, 1250);
-  assert.ok(C.planChunks(1500, [sil(1000)]).every((p) => p.overlapBefore === 2 || p.from === 0), "a pause 400 s from the mark is too far");
+test("plan: no pause near a mark → a hard cut with a 2 s overlap; the last piece is never shorter than a minute", () => {
+  assert.deepEqual(C.planChunks(750, []).map((p) => [p.from, p.to, p.overlapBefore]), [[0, 300, 0], [298, 600, 2], [598, 750, 2]]);
+  for (const total of [361, 365, 420, 659, 660, 725]) { const pl = C.planChunks(total, []); assert.ok(pl.at(-1).to - pl.at(-1).from >= 60, `${total}: last piece ${pl.at(-1).to - pl.at(-1).from}`); assert.equal(pl.at(-1).to, total); }
+  assert.equal(C.planChunks(750, [sil(450)])[1].overlapBefore, 2, "a pause 150 s from the mark is too far");
 });
 test("silence: frames → runs of ≥ 0.4 s below a threshold that follows the recording", () => {
   const f = new Float32Array(1000).fill(0.1);
@@ -46,7 +46,8 @@ test("pool: at most `limit` at once, order kept, the first real failure aborts t
   const ctrl = new AbortController();
   await assert.rejects(C.mapPool([1, 2, 3, 4], 3, async (x) => { if (x === 2) throw new Error("boom"); await new Promise((r, j) => { const t = setTimeout(r, 50); ctrl.signal.addEventListener("abort", () => { clearTimeout(t); j(Object.assign(new Error("abort"), { name: "AbortError" })); }); }); }, ctrl), /boom/);
   assert.ok(ctrl.signal.aborted);
-  assert.equal(C.parallelFor(2), 2); assert.equal(C.parallelFor(5), 3); assert.equal(C.parallelFor(9), 4);
+  assert.equal(C.parallelFor(2), 2); assert.equal(C.parallelFor(3), 3); assert.equal(C.parallelFor(5), 4); assert.equal(C.parallelFor(9), 4, "4 at once by default");
+  assert.equal(C.parallelFor(9, 6), 6, "as many as there are keys …"); assert.equal(C.parallelFor(20, 12), C.CHUNK.parallelMax, "… up to a cap"); assert.equal(C.parallelFor(9, 2), 4, "fewer keys than 4 does not lower it");
   const parent = new AbortController(), linked = C.linkedController(parent.signal); parent.abort(); assert.ok(linked.signal.aborted);
 });
 test("progress: «جاري التفريغ المتوازي: 3 من 5 مقاطع...», the bar never goes back and stays below 100", () => {
@@ -65,9 +66,9 @@ test("chunkPacked: cuts the packets on the plan, nothing lost, overlap repeated"
   const secs = 1500, packets = Array.from({ length: secs * 50 }, pkt);
   const frames = new Float32Array(secs * 50).fill(0.1); frames.fill(0, 29000, 29050);           // a pause at 580–581 s
   const ch = P.chunkPacked({ packets, head: null, samples: secs * 16000, frames });
-  assert.equal(ch.length, 3);
+  assert.equal(ch.length, 5, "1500 s = 5-minute pieces");
+  assert.equal(ch[2].overlapBefore, 0, "the piece after the pause starts exactly at the pause: no overlap");
   assert.ok(ch.every((c) => c.blob.type === "audio/ogg" && c.blob.size > 1000));
-  assert.equal(ch[1].overlapBefore, 0 || ch[1].overlapBefore);
   assert.deepEqual(P.chunkPacked({ packets: packets.slice(0, 6000), head: null, samples: 120 * 16000, frames: new Float32Array(6000) }), [], "2 minutes: no split");
 });
 
@@ -88,16 +89,16 @@ function env({ n = 5, overlap = [0, 2, 0, 0], text = (i) => `${W[i]} الأول 
       return { text: text(a.__i ?? i) };
     },
     cache: { get: async (k) => st.cache.get(k) || null, set: async (k, v) => { st.cache.set(k, v); } },
-    lists: () => ({ fast: ["gemini-3.5-flash-lite", "gemini-3.6-flash"], pro: ["gemini-3.8-pro"] }), recall: () => null, remember() {}, forget() {}, log() {}, uploads: true,
+    staggerMs: 0, keyCount: 0, lists: () => ({ fast: ["gemini-3.5-flash-lite", "gemini-3.6-flash"], pro: ["gemini-3.8-pro"] }), recall: () => null, remember() {}, forget() {}, log() {}, uploads: true,
   };
   return { st, deps };
 }
-test("transcribeAudio: pieces go INLINE (base64), ≤ 3 at once, stitched in order, progress says «n من 5 مقاطع», one cache entry for the file", async () => {
+test("transcribeAudio: pieces go INLINE (base64), ≤ 4 at once, stitched in order, progress says «n من 5 مقاطع», one cache entry for the file", async () => {
   const { st, deps } = env();
   const labels = []; const r = await A.transcribeAudio(mkFile(), { apiKey: "k", deps, onProgress: (p) => labels.push(p) });
   assert.equal(st.runs, 5); assert.equal(st.uploads, 0, "no Files API for small pieces");
   assert.ok(st.parts.every((p) => p[0].inlineData && p[0].inlineData.mimeType === "audio/ogg" && p[0].inlineData.data.length > 100));
-  assert.ok(st.max <= 3 && st.max >= 2, `parallel ${st.max}`);
+  assert.ok(st.max <= 4 && st.max >= 2, `parallel ${st.max}`);
   assert.equal(st.signals.length, 5);
   assert.equal(r.via, "packed-chunks"); assert.equal(r.cached, false);
   for (let i = 0; i < 5; i++) assert.ok(r.text.includes(`رقم ${i} `), `piece ${i} present`);
@@ -113,13 +114,13 @@ test("a piece that fails with a 503 is sent again (alone) to a stronger model; f
   assert.ok(a.st.models.filter((m) => m.length === 1).length === 1, "the repeat names ONE model: the next stronger one");
   const b = env(); b.deps.run = async () => { b.st.runs++; await new Promise((q) => setTimeout(q, 5)); throw Object.assign(new Error("HTTP 503 always"), { status: 503 }); };
   await assert.rejects(A.transcribeAudio(mkFile(), { apiKey: "k", deps: b.deps }), /503/);
-  assert.ok(b.st.runs <= 9, "3 lanes × up to 3 attempts, and the first failure aborts the rest");
+  assert.ok(b.st.runs <= 12, "4 lanes × up to 3 attempts, and the first failure aborts the rest");
 });
 test("the student's cancel stops every piece", async () => {
   const { deps, st } = env(); const ac = new AbortController();
   deps.run = async (x) => { st.runs++; setTimeout(() => ac.abort(), 1); await new Promise((r, j) => x.signal.addEventListener("abort", () => j(Object.assign(new Error("abort"), { name: "AbortError" })))); };
   await assert.rejects(A.transcribeAudio(mkFile(), { apiKey: "k", signal: ac.signal, deps }), (e) => e.name === "AbortError");
-  assert.ok(st.runs <= 3);
+  assert.ok(st.runs <= 4);
 });
 test("a piece with no speech is skipped; all pieces silent → the honest message", async () => {
   const a = env({ text: (i) => (i === 2 ? "[NO_SPEECH]" : `${W[i]} الأول ${W[i]} الثاني ${W[i]} الثالث رقم ${i} تمام`) });
@@ -132,4 +133,46 @@ test("a piece bigger than the inline limit goes through the Files API (fallback 
   const pk = deps.pack; deps.pack = async (f, o) => { const r = await pk(f, o); r.chunks[0].blob = { size: 16 * 1048576, type: "audio/ogg", arrayBuffer: async () => new ArrayBuffer(0) }; return r; };
   await A.transcribeAudio(mkFile(), { apiKey: "k", deps });
   assert.equal(st.uploads, 1);
+});
+
+/* ── v3.89 · speed: staggered launches, 45 s first byte, the real time of every stage ── */
+test("stagger: two pieces never START closer than staggerMs; the first starts at once; order and the limit are kept", async () => {
+  const starts = []; let cur = 0, max = 0;
+  const t0 = Date.now();
+  const out = await C.mapPool([0, 1, 2, 3, 4, 5], 4, async (x) => { starts.push(Date.now() - t0); max = Math.max(max, ++cur); await new Promise((r) => setTimeout(r, 120)); cur--; return x; }, new AbortController(), { staggerMs: 40 });
+  assert.deepEqual(out, [0, 1, 2, 3, 4, 5]); assert.ok(max <= 4);
+  assert.ok(starts[0] < 30, `first start ${starts[0]}`);
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 30, `start ${i}: ${starts[i] - starts[i - 1]} ms after the previous`);
+  assert.equal(C.CHUNK.staggerMs, 1500);
+});
+test("stagger: a failure or a cancel during the wait stops the launches", async () => {
+  const ran = []; const ctrl = new AbortController();
+  await assert.rejects(C.mapPool([0, 1, 2, 3], 4, async (x) => { ran.push(x); if (x === 0) throw new Error("first fails"); }, ctrl, { staggerMs: 200 }), /first fails/);
+  assert.ok(ran.length <= 2, `launched ${ran}`);
+});
+test("constants: 5-minute pieces from 6 minutes, 4 at once, 1.5 s apart, 45 s to the first byte", () => {
+  assert.deepEqual([C.CHUNK.triggerSecs, C.CHUNK.targetSecs, C.CHUNK.parallel, C.CHUNK.staggerMs, C.CHUNK.firstByteMs], [360, 300, 4, 1500, 45000]);
+});
+test("the job: pieces are launched staggered, every request waits at most 45 s for its first byte, and the time of each stage is shown and logged", async () => {
+  const { st, deps } = env(); deps.staggerMs = 25; const logs = []; deps.log = (t, d) => logs.push([t, d]);
+  const starts = []; const run = deps.run; deps.run = async (a) => { starts.push(Date.now()); st.firstMs = (st.firstMs || []).concat(a.firstMs); return run(a); };
+  const statuses = []; const r = await A.transcribeAudio(mkFile(), { apiKey: "k", deps, onStatus: (s) => statuses.push(s) });
+  assert.ok(st.firstMs.length === 5 && st.firstMs.every((x) => x === 45000));
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 15, `launch ${i}`);
+  assert.ok(r.timing && r.timing.retries === 0 && r.timing.transcribe >= 0);
+  const line = statuses.at(-1); assert.match(line, /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ [\d.]+ث · إعادات 0$/);
+  const tl = logs.find(([t]) => t === "audio-timing"); assert.ok(tl && "packMs" in tl[1] && "transcribeMs" in tl[1] && tl[1].retries === 0);
+  assert.equal(logs.filter(([t]) => t === "audio-chunk-time").length, 5, "the real time of every piece");
+  assert.ok(logs.find(([t]) => t === "audio-chunk-time")[1].ms >= 0);
+});
+test("a move to a stronger model is counted: «إعادات 1» in the status line and in the log", async () => {
+  const a = env({ failAt: 1 }); a.deps.staggerMs = 0; const statuses = [];
+  const r = await A.transcribeAudio(mkFile(), { apiKey: "k", deps: a.deps, onStatus: (s) => statuses.push(s) });
+  assert.equal(r.timing.retries, 1);
+  assert.match(statuses.at(-1), /إعادات 1$/);
+  assert.ok(statuses.some((s) => /جاري التفريغ المتوازي: \d من 5 مقاطع\.\.\. \(إعادات 1\)/.test(s)), "while it runs too");
+});
+test("timingLine: whole seconds from 10 s up, one decimal below", () => {
+  assert.equal(timingLine({ pack: 12400, transcribe: 95200, retries: 1 }), "ضغط 12ث · تفريغ 95ث · إعادات 1");
+  assert.equal(timingLine({ pack: 0, transcribe: 4250 }), "ضغط 0.0ث · تفريغ 4.3ث · إعادات 0");
 });

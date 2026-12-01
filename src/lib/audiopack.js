@@ -693,7 +693,7 @@ function createSession(d, use, signal) {
   };
 }
 
-/* v3.87 · a recording longer than CHUNK.triggerSecs → the same packed packets cut into ≈ 10-minute Ogg Opus files (inside a pause when there is one, otherwise with a 2 s overlap).
+/* v3.87 · a recording longer than CHUNK.triggerSecs → the same packed packets cut into ≈ 5-minute Ogg Opus files (inside a pause when there is one, otherwise with a 2 s overlap).
    Returns [{ blob, from, to, overlapBefore }] in time order, or [] (do not split). Nothing is decoded again: the cuts are made on Opus packet boundaries (20 ms). */
 export function chunkPacked(done, { plan = planChunks } = {}) {
   const secs = done.samples / RATE;

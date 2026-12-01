@@ -10,24 +10,25 @@
    Pure and dependency free (no network, no DOM): every rule below is unit-tested. */
 
 export const CHUNK = {
-  triggerSecs: 12 * 60,          // a recording up to this long is sent as ONE request, exactly as before
-  targetSecs: 10 * 60,           // the length a piece aims at
-  searchSecs: 90,                // a pause is looked for within ± this many seconds of every 10-minute mark
+  triggerSecs: 6 * 60,           // a recording up to this long is sent as ONE request, exactly as before (v3.89: was 12 min)
+  targetSecs: 5 * 60,            // the length a piece aims at (v3.89: was 10 min — shorter pieces, more of them at once, a 40-minute lecture is no longer 5 minutes of waiting)
+  searchSecs: 60,                // a pause is looked for within ± this many seconds of every 5-minute mark
   minSilenceSecs: 0.4,           // a pause is at least this long
   overlapSecs: 2,                // the overlap of a hard cut (no pause was found)
   minPieceSecs: 60,              // a cut is never closer than this to the previous one
-  minTailSecs: 90,               // a last piece shorter than this is joined to the one before it
+  minTailSecs: 60,               // a last piece shorter than this is joined to the one before it
   frameSecs: 0.02,               // the loudness is measured every 20 ms
   maxAttempts: 3,                // one piece is tried on at most this many models (a loop, a 503 or a timeout moves it to the next STRONGER one)
-  parallel: 3,                   // pieces in flight at once …
-  parallelMax: 4,                // … 4 when there are many (≥ `manyAt`)
-  manyAt: 8,
+  parallel: 4,                   // pieces in flight at once …
+  parallelMax: 8,                // … or as many as there are Gemini keys (never more than this)
+  staggerMs: 1500,               // two pieces never START less than this apart (a burst of requests is what earns a 429 / a TPM refusal)
+  firstByteMs: 45000,            // no first byte after this long → that request is dropped and the piece goes to the next stronger model (was 300 s: one stuck piece held a whole lecture)
   /* a request body is limited to ~20 MB and base64 adds a third: ≈ 15 MB of audio is the biggest piece that still goes inline.
      A 10-minute piece of 20 kbps speech is ≈ 1.5 MB, so the Files API is only ever a safety net. */
   inlineMaxBytes: 15 * 1024 * 1024,
 };
 
-export const parallelFor = (n) => Math.max(1, Math.min(n, n >= CHUNK.manyAt ? CHUNK.parallelMax : CHUNK.parallel));
+export const parallelFor = (n, keys = 0) => Math.max(1, Math.min(n, Math.min(CHUNK.parallelMax, Math.max(CHUNK.parallel, keys | 0))));
 
 /* ── 1 · loudness: one RMS value per 20 ms, measured while the samples stream through the encoder ── */
 export function createSilenceMeter(rate = 16000, frameSecs = CHUNK.frameSecs) {
@@ -87,14 +88,22 @@ export function planChunks(totalSecs, silences = [], o = {}) {
 }
 
 /* ── 3 · a pool: at most `limit` jobs at once, in input order; the first real failure stops the others (through `ctrl`) and is the one thrown ── */
-export async function mapPool(items, limit, worker, ctrl) {
+export async function mapPool(items, limit, worker, ctrl, { staggerMs = 0, sleep } = {}) {
   const out = new Array(items.length);
-  let next = 0, firstErr = null;
+  let next = 0, firstErr = null, lastLaunch = -Infinity, chain = Promise.resolve();
+  const nap = sleep || ((ms) => new Promise((res) => { const t = setTimeout(res, ms); if (ctrl && ctrl.signal) ctrl.signal.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); }));
+  /* every launch passes this gate one at a time: it starts ≥ staggerMs after the previous start (the first one at once) */
+  const gate = () => {
+    if (!(staggerMs > 0)) return Promise.resolve();
+    const turn = chain.then(async () => { const wait = lastLaunch + staggerMs - Date.now(); if (wait > 0) await nap(wait); lastLaunch = Date.now(); });
+    chain = turn.catch(() => {});
+    return turn;
+  };
   const lane = async () => {
     while (!firstErr) {
       const i = next++;
       if (i >= items.length) return;
-      try { out[i] = await worker(items[i], i); }
+      try { await gate(); if (firstErr) return; out[i] = await worker(items[i], i); }
       catch (e) { if (!firstErr) firstErr = e; try { ctrl && ctrl.abort(); } catch (e2) { /* ignore */ } return; }
     }
   };

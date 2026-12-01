@@ -28,9 +28,10 @@ import { uploadToGoogle, FILES_ENABLED, looksLikeFileError, recallUpload, rememb
 import { store } from "./storage.js";
 import { AUDIO_MIME, isAudioFile, mimeFor } from "./audio-types.js";
 import { packAudio, PACK } from "./audiopack.js";
-import { createAudioProgress } from "./audio-progress.js";
+import { createAudioProgress, timingLine } from "./audio-progress.js";
 import { debugLog } from "./debuglog.js";
 import { CHUNK, parallelFor, mapPool, linkedController, stitchChunks } from "./audiochunks.js";
+import { keysOf } from "./keyring.js";
 import { cutLoops, createLoopDetector } from "./audioloop.js";
 import { transcribeViaModel, getTranscribeModel, transcribeModelOff } from "./transcribe-model.js";
 
@@ -44,11 +45,12 @@ export { AUDIO_MIME, isAudioFile, mimeFor, stitchChunks };
 /* ── the one instruction (short on purpose: every word of it is paid for on every try) ── */
 export const AUDIO_SYSTEM = `You are the speech-to-text engine of a nursing student's study app.
 Output ONLY a VERBATIM transcript: every spoken word, in order, in the language actually spoken. Never summarize, shorten, translate, explain or answer anything said; no intro, no comment.
-The explanation stays Arabic (Arabic script). Write medical terms, drug names, abbreviations, units and ALL numbers in English / Latin form (QRS, ECG, 85%, 5 mg, 120/80, pH 7.4), even when they are spoken in Arabic.
+The explanation stays Arabic (Arabic script).
+STRICT: never Arabize or transliterate medical terms, drug names, abbreviations or units, and write numbers as digits. Always English inside the Arabic text, e.g. "الـ Arterial blood pressure حوالي 0.77 mmHg", never "ارتيريال بلود بريشر" or "ملم هغ".
 Plain paragraphs, a blank line when the topic changes. No timestamps, speaker labels, headings or markdown.
 Skip only non-word sounds (um, uh, hmm); keep repeated and restarted words.
 If there is no intelligible speech at all, output exactly: [NO_SPEECH]`;
-export const AUDIO_USER = "Transcribe the recording.";
+export const AUDIO_USER = "Transcribe the recording. Medical terms, units and abbreviations stay in English.";
 
 /* ── the transcript the model returns → clean text (or an honest error) ── */
 export function cleanTranscript(raw) {
@@ -173,6 +175,7 @@ export function nextStronger(list, tried) {
    One AbortSignal stops every stage: the compression loop, the upload (XHR abort), the ACTIVE polling and the transcription request. */
 export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {}, onProgress = () => {}, deps = {} } = {}) {
   const d = { run: runTask, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, recall: recallUpload, remember: rememberUpload, forget: forgetUpload, log: debugLog, viaModel: transcribeViaModel, ...deps };
+  const keyCount = () => { try { return d.keyCount === undefined ? keysOf("gemini").length : d.keyCount; } catch (e) { return 0; } };
   const aborted = () => { if (signal && signal.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
   if (!apiKey) throw new Error("الصوت بيتحوّل لنص بـ Google Gemini، ومحتاج مفتاح. أضف مفتاح من أيقونة 🔑.");
   if (file.size > MAX_AUDIO) throw new Error(`الملف الصوتي كبير (${Math.round(file.size / 1048576)} ميجا) والحد ${Math.round(MAX_AUDIO / 1048576)} ميجا. قسّمه أو قصّه.`);
@@ -221,6 +224,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
        • the first attempt carries the whole ordered list exactly as before, so the engine's own fail-over inside one request is unchanged;
        • if every attempt looped, the best text found (cut at the start of the loop) is kept rather than losing the piece; if they failed for another reason the error is thrown;
        • optional (transcribe-model.js): gemini-3.5-transcribe first, then everything above as the fallback. */
+  const stats = { retries: 0 };                                     // v3.89: every move to another model (a loop, a 503, a timeout) is counted and shown
   const runGuarded = async ({ parts, secs: pieceSecs, sig, onChars = () => {}, tag = "" }) => {
     const gone = () => { if (sig && sig.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
     const expected = Math.round(pieceSecs * 14);
@@ -249,7 +253,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
         const r = await d.run({
           apiKey, task: "audio", models, system: AUDIO_SYSTEM, parts,
           spec: { levels: ["medium"], budget: 1024 }, maxOut: tag ? 20000 : 60000,
-          firstMs: Math.round(Math.min(300000, 60000 + pieceSecs * 100)), idleMs: 90000,
+          firstMs: CHUNK.firstByteMs, idleMs: 90000,
           noHedge: true, signal: actrl.signal,
           onText: (full, m) => {
             seen = String(full || ""); if (m) model = m;
@@ -274,6 +278,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       tried.add(model || models[0]);
       const next = nextStronger(ordered, tried);
       if (!next) break;
+      stats.retries++;
       models = [next];
     }
     if (kept && (loopsOnly || !lastErr)) return kept;
@@ -306,9 +311,9 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
      One AbortController for all of them (the student's cancel, or one piece failing for good, stops the rest); the fingerprint cache keeps the finished text under the ORIGINAL file's key. */
   const attemptChunks = async (chunks) => {
     const ctrl = linkedController(signal), n = chunks.length, fracs = new Array(n).fill(0);
-    const bump = (i, f) => { fracs[i] = Math.max(fracs[i], Math.min(1, f)); prog.chunks(fracs); };
-    d.log("audio-chunks", { n, overlapped: chunks.filter((c) => c.overlapBefore > 0).length, parallel: parallelFor(n), bytes: chunks.map((c) => c.blob.size) });
-    prog.chunks(fracs);
+    const bump = (i, f) => { fracs[i] = Math.max(fracs[i], Math.min(1, f)); prog.chunks(fracs, stats.retries); };
+    d.log("audio-chunks", { n, overlapped: chunks.filter((c) => c.overlapBefore > 0).length, parallel: parallelFor(n, keyCount()), bytes: chunks.map((c) => c.blob.size) });
+    prog.chunks(fracs, stats.retries);
     const partsOf = async (blob) => {
       if (blob.size <= CHUNK.inlineMaxBytes) return [{ inlineData: { mimeType: "audio/ogg", data: await readB64(blob) } }, { text: AUDIO_USER }];
       /* the Files API is only the fallback for a piece too big for a request body */
@@ -319,12 +324,14 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     };
     const one = async (c, i) => {
       const csecs = Math.max(1, c.to - c.from), expected = Math.round(csecs * 14);
+      const t0 = Date.now(), r0 = stats.retries;
       const raw = await runGuarded({ parts: await partsOf(c.blob), secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}`, onChars: (len) => bump(i, Math.min(0.97, len / expected)) });
-      fracs[i] = 1; prog.chunks(fracs);
+      fracs[i] = 1; prog.chunks(fracs, stats.retries);
+      d.log("audio-chunk-time", { piece: i + 1, of: n, audioSecs: Math.round(csecs), ms: Date.now() - t0, retriesSoFar: stats.retries - r0 });
       const t = cleanTranscript(raw);
       return hasSpeech(t) ? t : "";
     };
-    const texts = await mapPool(chunks, parallelFor(n), one, ctrl);
+    const texts = await mapPool(chunks, parallelFor(n, keyCount()), one, ctrl, { staggerMs: d.staggerMs === undefined ? CHUNK.staggerMs : d.staggerMs });
     return { raw: stitchChunks(texts, chunks.slice(1).map((c) => c.overlapBefore || 0)), via: "packed-chunks" };
   };
 
@@ -333,7 +340,9 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   const onReport = (r) => d.log("audio-pack", r.ok
     ? { before: r.before, after: r.after, ratio: Math.round((r.after / r.before) * 100) / 100, secs: r.secs, kbps: Math.round((r.bitrate || 0) / 1000), ms: r.ms }
     : { fallback: r.reason, before: r.before, ...(r.error ? { error: r.error } : {}), ...(r.piece !== undefined ? { piece: r.piece, of: r.of } : {}) });
+  const tPack0 = Date.now();
   try { packed = await d.pack(file, { signal, onReport, onStatus: () => {}, onProgress: (p) => prog.packing(p.frac) }); } catch (e) { if (e && e.name === "AbortError") throw e; packed = null; d.log("audio-pack", { fallback: "pack-threw", error: String((e && e.message) || e).slice(0, 120) }); }
+  const packMs = Date.now() - tPack0, tText0 = Date.now();
   aborted();
   if (packed && packed.blob) {
     try { prog.packed(packed.before, packed.after); res = packed.chunks && packed.chunks.length > 1 ? await attemptChunks(packed.chunks) : await attempt(packed.blob, "audio/ogg", "packed"); }
@@ -358,6 +367,8 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   if (!hasSpeech(text)) throw new Error("مفيش كلام مسموع في الملف الصوتي ده (أو الصوت مش واضح). التطبيق بيفرّغ الكلام بس، مش الأصوات زي نبض القلب أو الموسيقى.");
   const rec = { text, via: res.via, at: Date.now() };
   await d.cache.set(fp, rec);
-  prog.ready();
-  return { text, cached: false, via: res.via };
+  const times = { pack: packed ? packMs : 0, transcribe: Date.now() - tText0, retries: stats.retries };
+  d.log("audio-timing", { ...times, via: res.via, packMs: times.pack, transcribeMs: times.transcribe });
+  prog.ready(`الصوت جاهز ✓ · ${timingLine(times)}`);
+  return { text, cached: false, via: res.via, timing: times };
 }

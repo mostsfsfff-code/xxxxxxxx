@@ -44,24 +44,27 @@ const streamer = (text, model) => async (a) => {
 };
 
 /* ── 1 · the prompt and the temperature ── */
-test("prompt: literal (no summary / intro), Arabic explanation, medical terms · units · numbers in English; short enough to be paid for on every try", () => {
+test("prompt: literal, Arabic explanation, ONE strict example that keeps medical terms · units · abbreviations in English; short enough to be paid for on every try", () => {
   const p = A.AUDIO_SYSTEM;
   assert.ok(p.length < 900, `${p.length} chars`);
   assert.match(p, /VERBATIM/); assert.match(p, /Never summarize, shorten, translate/); assert.match(p, /no intro/);
-  assert.match(p, /Arabic script/); assert.match(p, /terms, drug names, abbreviations, units and ALL numbers in English/); assert.match(p, /QRS, ECG, 85%/);
+  assert.match(p, /Arabic script/);
+  assert.match(p, /STRICT: never Arabize or transliterate medical terms, drug names, abbreviations or units/);
+  assert.match(p, /Arterial blood pressure/); assert.match(p, /0\.77 mmHg/);
+  assert.equal((p.match(/e\.g\./g) || []).length, 1, "exactly one example");
   assert.match(p, /\[NO_SPEECH\]/);
+  assert.match(A.AUDIO_USER, /Medical terms, units and abbreviations stay in English/, "and the per-piece request repeats it in one line");
 });
-test("temperature 0 is sent for the audio task on every model (a Gemini 3 model included) and for no other Gemini 3 request", async () => {
-  assert.equal(M.AUDIO_TEMPERATURE, 0);
-  assert.match(src("lib/gemini.js"), /AUDIO_TEMPERATURE/);
+test("v3.89: temperature is NOT forced for the audio task — Gemini 3 keeps Google's default, like every other Gemini 3 request", async () => {
+  assert.ok(!("AUDIO_TEMPERATURE" in M));
+  assert.ok(!/AUDIO_TEMPERATURE/.test(src("lib/gemini.js")));
   fresh();
   const model = "gemini-3.6-flash", base = { apiKey: KEY, models: [model], system: "s", parts: [{ text: "x" }], spec: { levels: ["medium"], budget: 1024 }, maxOut: 500, firstMs: 20000, idleMs: 20000, noHedge: true };
-  script(`gemini:${model}`, { ok: GOOD });
-  await runTask({ ...base, task: "audio" });
-  assert.equal(log.find((l) => l.lane === `gemini:${model}`).body.generationConfig.temperature, 0);
-  log.length = 0;
-  await runTask({ ...base, task: "words" });
-  assert.ok(!("temperature" in log.find((l) => l.lane === `gemini:${model}`).body.generationConfig), "other Gemini 3 requests keep Google's default");
+  for (const task of ["audio", "words"]) {
+    log.length = 0; script(`gemini:${model}`, { ok: GOOD });
+    await runTask({ ...base, task });
+    assert.ok(!("temperature" in log.find((l) => l.lane === `gemini:${model}`).body.generationConfig), `${task}: no temperature on Gemini 3`);
+  }
 });
 
 /* ── 2 · loops: finished text (linear) ── */

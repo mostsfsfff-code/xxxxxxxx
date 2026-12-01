@@ -13,9 +13,8 @@ export const MODELS = Object.freeze({
 /* names that must never be requested: a moving alias, a retired model, a model that is switched off or redirected */
 const BANNED = [/latest/i, /^gemini-3\.5-flash$/i, /^gemini-2\.0-flash-lite/i];
 export const isBannedModel = (m) => BANNED.some((re) => re.test(String(m || "")));
-/* v3.88 · the speech-to-text job writes at temperature 0 on EVERY model: a transcript must be the same words every run (the lesson text is built on it).
-   `gemini-3.5-transcribe` (Google's speech-to-text model) is OPTIONAL: off by default, see transcribe-model.js. */
-export const AUDIO_TEMPERATURE = 0;
+/* `gemini-3.5-transcribe` (Google's speech-to-text model) is OPTIONAL: off by default, see transcribe-model.js.
+   v3.89: the audio job no longer forces temperature 0 — Gemini 3 keeps Google's default like every other task. */
 export const TRANSCRIBE_MODEL = "gemini-3.5-transcribe";
 export const ALLOWED_MODELS = Object.freeze([MODELS.primary, MODELS.fallback, MODELS.escalation, MODELS.escalationAlt]);
 

@@ -84,7 +84,7 @@ test("ONE request: the recording untouched + a one-line instruction, no thinking
   assert.ok(A.AUDIO_SYSTEM.length < 900, "the instruction is short: it is paid for on every try");
   assert.match(a.system, /VERBATIM/);
   assert.match(a.system, /Never summarize, shorten, translate/, "v3.88: literal, no summary, no intro");
-  assert.match(a.system, /QRS, ECG, 85%/, "v3.88: medical terms, units and numbers in English / Latin form");
+  assert.match(a.system, /STRICT: never Arabize/, "v3.89: medical terms, units and abbreviations always stay English");
   assert.match(a.system, /No timestamps, speaker labels/, "no extra output tokens for things the lesson does not use");
   assert.equal(r.text, TRANSCRIPT);
   assert.equal(r.cached, false);
@@ -114,12 +114,12 @@ test("the upload fails: a small file still goes inline, a big one stops with a m
   assert.equal(big.calls.run.length, 0);
 });
 
-test("silence-length timeouts grow with the recording (Google hears it first, then writes), and stay bounded", async () => {
+test("v3.89: the first-byte silence limit is 45 s for every recording (one stuck request must not hold a lecture for 5 minutes; a timeout moves the piece to a stronger model)", async () => {
   const s = mk(), l = mk();
   await A.transcribeAudio(rec("s.mp3", 100 * 1024, "audio/mpeg"), { apiKey: KEY, deps: s.deps });
   await A.transcribeAudio(rec("l.mp3", 40 * 1024 * 1024, "audio/mpeg", 9), { apiKey: KEY, deps: l.deps });
-  assert.ok(s.calls.run[0].firstMs >= 60000);
-  assert.ok(l.calls.run[0].firstMs > s.calls.run[0].firstMs && l.calls.run[0].firstMs <= 300000);
+  assert.equal(s.calls.run[0].firstMs, 45000);
+  assert.equal(l.calls.run[0].firstMs, 45000);
 });
 
 /* ── 3 · never paid twice ── */

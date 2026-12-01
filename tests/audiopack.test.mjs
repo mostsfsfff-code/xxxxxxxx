@@ -84,18 +84,19 @@ test("packAudio: pieces are decoded one by one, fed as 16 kHz mono, and the resu
   const f = bigMp3(8), { stats, deps } = fakeEnv(), msgs = [];
   const r = await P.packAudio(f, { deps, onStatus: (m) => msgs.push(m) });
   assert.ok(r && r.blob.type === "audio/ogg" && r.after < r.before * 0.75, "smaller");
-  assert.equal(stats.cfg.sampleRate, 16000); assert.equal(stats.cfg.numberOfChannels, 1); assert.equal(stats.cfg.bitrate, 24000);
+  assert.equal(stats.cfg.sampleRate, 16000); assert.equal(stats.cfg.numberOfChannels, 1); assert.equal(stats.cfg.bitrate, P.PACK.bitrate);
   assert.ok(stats.fed > 16000 * 30 && stats.closed === 1 && stats.ctxClosed);
   assert.ok(msgs.length > 1 && /%/.test(msgs[0]), "progress is reported");
 });
 test("packAudio returns null (= send the original) for: small file, no WebCodecs, unsupported config, decode failure, already-compact result, odd format", async () => {
-  assert.equal(await P.packAudio(new File([new Uint8Array(1 * MB)], "a.mp3"), { deps: fakeEnv().deps }), null, "small");
+  assert.equal(await P.packAudio(new File([new Uint8Array(2048)], "a.mp3"), { deps: fakeEnv().deps }), null, "small");
   assert.equal(await P.packAudio(bigMp3(8), { deps: { Enc: undefined, Data: undefined } }), null, "no WebCodecs");
   const e1 = fakeEnv(); e1.deps.Enc.isConfigSupported = async () => ({ supported: false });
   assert.equal(await P.packAudio(bigMp3(8), { deps: e1.deps }), null, "unsupported");
   const e2 = fakeEnv({ ctx: () => ({ decodeAudioData: async () => { throw new Error("bad"); }, close() {} }) });
   assert.equal(await P.packAudio(bigMp3(8), { deps: e2.deps }), null, "a piece that cannot be decoded: no half transcript, the original goes");
-  assert.equal(await P.packAudio(new File([new Uint8Array(8 * MB)], "voice.ogg"), { deps: fakeEnv().deps }), null, "ogg is already compact");
+  const og = await P.packAudio(new File([new Uint8Array(8 * MB)], "voice.ogg"), { deps: fakeEnv().deps });
+  assert.ok(og === null || og.after < og.before, "ogg is now decoded too (audiopack v3.86): it is re-packed only when the result is really smaller");
   assert.equal(await P.packAudio(new File([new Uint8Array(30 * MB)], "x.flac"), { deps: fakeEnv().deps }), null, "cannot be cut and too big to decode whole");
   const e3 = fakeEnv(); e3.deps.Enc.prototype.encode = function (ad) { for (let i = 0; i < 4000; i++) this.o.output({ byteLength: 400, copyTo: (u) => u.fill(0x78) }, {}); };
   assert.equal(await P.packAudio(bigMp3(4), { deps: e3.deps }), null, "not clearly smaller");
@@ -122,7 +123,7 @@ test("the PACKED file is what gets uploaded, with progress and a patient wait fo
   const r = await A.transcribeAudio(orig(), { apiKey: "AIzaPACK000001", deps, onStatus: (m) => msgs.push(m) });
   assert.equal(r.via, "packed"); assert.equal(calls.upload.length, 1);
   assert.equal(calls.upload[0].blob, blob); assert.equal(calls.upload[0].mimeType, "audio/ogg"); assert.equal(calls.upload[0].activeWaitMs, 90000);
-  assert.ok(msgs.some((m) => /100%/.test(m)) && msgs.some((m) => /اتصغّر/.test(m)));
+  assert.ok(msgs.some((m) => /100%/.test(m)) && msgs.some((m) => /تم ضغط الصوت من/.test(m)));
 });
 test("no packing available → the original goes exactly as before", async () => {
   const f = orig(), { calls, deps } = mk(null);

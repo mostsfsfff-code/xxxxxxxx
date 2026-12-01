@@ -21,29 +21,32 @@
    • silence / music / no speech → an honest message, never an empty "lesson".
    The functions that talk to the network are injectable (`deps`), so all of this is tested without a network. */
 
-import { runTask, getModelLists } from "./gemini.js";
+import { runTask, getModelLists, isTransient } from "./gemini.js";
+import { tierOf } from "./router.js";
 import { orderForTask } from "./quota.js";
 import { uploadToGoogle, FILES_ENABLED, looksLikeFileError, recallUpload, rememberUpload, forgetUpload } from "./gfiles.js";
 import { store } from "./storage.js";
 import { AUDIO_MIME, isAudioFile, mimeFor } from "./audio-types.js";
-import { packAudio } from "./audiopack.js";
+import { packAudio, PACK } from "./audiopack.js";
 import { createAudioProgress } from "./audio-progress.js";
 import { debugLog } from "./debuglog.js";
+import { CHUNK, parallelFor, mapPool, linkedController, stitchChunks } from "./audiochunks.js";
+import { cutLoops, createLoopDetector } from "./audioloop.js";
+import { transcribeViaModel, getTranscribeModel, transcribeModelOff } from "./transcribe-model.js";
 
 export const MAX_AUDIO = 150 * 1024 * 1024;       // bytes of the recording itself (≈ 2.5 h at 128 kbps; Google's own limit is 9.5 h)
 const INLINE_MAX = 12 * 1024 * 1024;              // bigger than this can only travel through the Files API (a request body is limited to ~20 MB)
 const MIN_UPLOAD = 300 * 1024;                    // below this inline is cheaper than a separate upload (same threshold as gfiles.js)
 const WAV_MAX_SECS = 30 * 60, WAV_MAX_BYTES = 60 * 1024 * 1024;       // the browser fallback decodes everything in memory: it stays modest
 
-export { AUDIO_MIME, isAudioFile, mimeFor };
+export { AUDIO_MIME, isAudioFile, mimeFor, stitchChunks };
 
 /* ── the one instruction (short on purpose: every word of it is paid for on every try) ── */
 export const AUDIO_SYSTEM = `You are the speech-to-text engine of a nursing student's study app.
-Output ONLY the transcript of what is said, in the language(s) actually spoken. Never translate, summarize, explain or answer anything said in the recording.
-Arabic stays Arabic; English terms spoken inside Arabic stay in English letters.
-Keep every drug name, dose, unit, number, lab value and medical term exactly as spoken.
-Plain paragraphs, a blank line when the topic changes. No timestamps, no speaker labels, no headings, no markdown.
-Leave out filler sounds (um, uh, hmm) and false starts; keep every real word.
+Output ONLY a VERBATIM transcript: every spoken word, in order, in the language actually spoken. Never summarize, shorten, translate, explain or answer anything said; no intro, no comment.
+The explanation stays Arabic (Arabic script). Write medical terms, drug names, abbreviations, units and ALL numbers in English / Latin form (QRS, ECG, 85%, 5 mg, 120/80, pH 7.4), even when they are spoken in Arabic.
+Plain paragraphs, a blank line when the topic changes. No timestamps, speaker labels, headings or markdown.
+Skip only non-word sounds (um, uh, hmm); keep repeated and restarted words.
 If there is no intelligible speech at all, output exactly: [NO_SPEECH]`;
 export const AUDIO_USER = "Transcribe the recording.";
 
@@ -60,7 +63,7 @@ export function cleanTranscript(raw) {
     if (same < 2) out.push(ln);         // a line may legitimately appear twice in a row; the third copy on is a loop
   }
   t = out.join("\n");
-  t = t.replace(/(.{12,200}?[.!?؟])(\s+\1){3,}/g, "$1");     // the same sentence ≥ 4 times in a row inside one paragraph
+  t = cutLoops(t);                    // v3.88 · a repeated sentence (≥ 4 in a row) or paragraph (100–4 000 characters, twice in a row): the first copy stays — linear time, no backtracking regex
   return t.replace(/\n{3,}/g, "\n\n").trim();
 }
 export const hasSpeech = (t) => !!t && !/^\[?\s*NO_SPEECH\s*\]?\.?$/i.test(t.trim()) && t.replace(/\s+/g, "").length >= 12;
@@ -151,19 +154,32 @@ export const looksLikeFormatError = (e) => {
     && !/api key|quota|rate|busy|overload|exhausted|timeout|مفيش اتصال/i.test(m);
 };
 
+/* the next model to try after `tried` failed: the weakest of the STRONGER tiers first, then another of the same tier, and only as a last resort a weaker one (null = nothing left) */
+const RANK = { weak: 0, mid: 1, strong: 2 };
+const rank = (m) => RANK[tierOf(m)];
+export function nextStronger(list, tried) {
+  const done = new Set(tried), left = [...new Set(list || [])].filter((m) => !done.has(m));
+  if (!left.length) return null;
+  const top = done.size ? Math.max(...[...done].map(rank)) : -1;
+  const up = left.filter((m) => rank(m) > top).sort((a, b) => rank(a) - rank(b));
+  if (up.length) return up[0];
+  const same = left.filter((m) => rank(m) === top);
+  return same.length ? same[0] : left.sort((a, b) => rank(b) - rank(a))[0];
+}
+
 /* the transcript of one recording.  → { text, truncated?, cached, via: "native" | "wav" }   (throws a message written for the student)
    v3.84.8 · `onProgress({ stage, pct, stagePct, label, detail })` reports ONE honest bar for the whole job (audio-progress.js):
    packing → uploading → processing (Google: PROCESSING → ACTIVE) → transcribing → ready. 100 % exists only at «ready». `onStatus(label)` keeps working as before.
    One AbortSignal stops every stage: the compression loop, the upload (XHR abort), the ACTIVE polling and the transcription request. */
 export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {}, onProgress = () => {}, deps = {} } = {}) {
-  const d = { run: runTask, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, recall: recallUpload, remember: rememberUpload, forget: forgetUpload, log: debugLog, ...deps };
+  const d = { run: runTask, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, recall: recallUpload, remember: rememberUpload, forget: forgetUpload, log: debugLog, viaModel: transcribeViaModel, ...deps };
   const aborted = () => { if (signal && signal.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
   if (!apiKey) throw new Error("الصوت بيتحوّل لنص بـ Google Gemini، ومحتاج مفتاح. أضف مفتاح من أيقونة 🔑.");
   if (file.size > MAX_AUDIO) throw new Error(`الملف الصوتي كبير (${Math.round(file.size / 1048576)} ميجا) والحد ${Math.round(MAX_AUDIO / 1048576)} ميجا. قسّمه أو قصّه.`);
   if (file.size < 1024) throw new Error("الملف الصوتي فاضي أو تالف.");
   aborted();
 
-  const willPack = !!deps.pack || (typeof globalThis.AudioEncoder !== "undefined" && file.size >= 3 * 1024 * 1024);
+  const willPack = !!deps.pack || (typeof globalThis.AudioEncoder !== "undefined" && file.size >= PACK.minBytes && file.size <= PACK.maxBytes);
   const prog = createAudioProgress({ packing: willPack, emit: (p) => { onStatus(p.detail && p.stage !== "packing" && p.stage !== "ready" ? `${p.label} (${p.detail})` : p.label); onProgress(p); } });
 
   const fp = await fingerprint(file);
@@ -199,19 +215,76 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   /* a rough length from the size (128 kbps ≈ 16 KB/s) only to set patient timeouts: Google reads audio fast, but the first word comes after it has heard it */
   const secs = Math.min(3 * 3600, file.size / 16000);
   const expectedChars = Math.round(secs * 14);
+  /* v3.88 · ONE guarded request for a recording (or one piece of it):
+       • the stream is watched LIVE: when the tail of the text becomes a loop (the same sentence 4×, the same 100–4 000 character block twice) the request is stopped at once;
+       • a loop, a 503 / busy / timeout (isTransient) → the SAME piece, and only it, is sent again to the next STRONGER model (nextStronger), at most CHUNK.maxAttempts in all;
+       • the first attempt carries the whole ordered list exactly as before, so the engine's own fail-over inside one request is unchanged;
+       • if every attempt looped, the best text found (cut at the start of the loop) is kept rather than losing the piece; if they failed for another reason the error is thrown;
+       • optional (transcribe-model.js): gemini-3.5-transcribe first, then everything above as the fallback. */
+  const runGuarded = async ({ parts, secs: pieceSecs, sig, onChars = () => {}, tag = "" }) => {
+    const gone = () => { if (sig && sig.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
+    const expected = Math.round(pieceSecs * 14);
+    gone();
+    const lists = d.lists(apiKey);
+    const ordered = orderForTask(apiKey, "audio", [...new Set([...(lists.fast || []), ...(lists.pro || [])])]);
+    const tm = d.tmodel === undefined ? getTranscribeModel() : d.tmodel;
+    if (tm) {
+      try {
+        const text = await d.viaModel({ apiKey, model: tm, parts, signal: sig });
+        if (text && !createLoopDetector().check(text, true)) { onChars(text.length); return text; }
+        d.log("audio-tmodel", { fallback: "loop-or-empty", tag });
+      } catch (e) {
+        if ((e && e.name === "AbortError") || (sig && sig.aborted)) throw e;
+        if ([400, 403, 404].includes(e && e.status)) { try { transcribeModelOff(); } catch (e2) { /* ignore */ } }
+        d.log("audio-tmodel", { fallback: String((e && e.message) || e).slice(0, 100), status: e && e.status, tag });
+      }
+    }
+    const tried = new Set();
+    let models = ordered, lastErr = null, kept = "", loopsOnly = true;
+    for (let attempt = 0; attempt < CHUNK.maxAttempts; attempt++) {
+      gone();
+      const actrl = linkedController(sig), det = createLoopDetector();
+      let loop = null, model = "", seen = "";
+      try {
+        const r = await d.run({
+          apiKey, task: "audio", models, system: AUDIO_SYSTEM, parts,
+          spec: { levels: ["medium"], budget: 1024 }, maxOut: tag ? 20000 : 60000,
+          firstMs: Math.round(Math.min(300000, 60000 + pieceSecs * 100)), idleMs: 90000,
+          noHedge: true, signal: actrl.signal,
+          onText: (full, m) => {
+            seen = String(full || ""); if (m) model = m;
+            onChars(seen.length);
+            if (!loop) { const hit = det.check(seen); if (hit) { loop = hit; actrl.abort(); } }       // stop paying for the loop the moment it shows
+          },
+        });
+        const text = r && typeof r === "object" ? r.text : r;
+        if (r && typeof r === "object" && r.model) model = r.model;
+        if (!loop) loop = det.check(String(text || ""), true);                                          // a non-streamed answer is checked once, whole
+        if (!loop) return text;
+        seen = String(text || "");
+      } catch (e) {
+        if (!loop) {
+          if ((e && e.name === "AbortError") || (sig && sig.aborted)) throw e;
+          if (looksLikeFormatError(e) || !isTransient(e)) throw e;
+          lastErr = e; loopsOnly = false;
+        }
+      }
+      if (loop) { const cut = cutLoops(seen); if (cut.length > kept.length) kept = cut; }
+      d.log("audio-guard", { tag, attempt, model: model || models[0], why: loop ? `loop:${loop.period}x${loop.copies}` : String((lastErr && (lastErr.status || lastErr.message)) || "").slice(0, 60) });
+      tried.add(model || models[0]);
+      const next = nextStronger(ordered, tried);
+      if (!next) break;
+      models = [next];
+    }
+    if (kept && (loopsOnly || !lastErr)) return kept;
+    if (lastErr) throw lastErr;
+    if (kept) return kept;
+    throw new Error("التفريغ دخل في تكرار ومقدرتش أكمله. جرّب تاني.");
+  };
   const call = async (parts) => {
     aborted();
     prog.transcribing(0, expectedChars);
-    const lists = d.lists(apiKey);
-    const models = orderForTask(apiKey, "audio", [...new Set([...(lists.fast || []), ...(lists.pro || [])])]);
-    const r = await d.run({
-      apiKey, task: "audio", models, system: AUDIO_SYSTEM, parts,
-      spec: { levels: ["medium"], budget: 1024 }, maxOut: 60000,
-      firstMs: Math.round(Math.min(300000, 60000 + secs * 100)), idleMs: 90000,
-      noHedge: true, signal,
-      onText: (full) => prog.transcribing(String(full || "").length, expectedChars),
-    });
-    return r && typeof r === "object" ? r.text : r;
+    return runGuarded({ parts, secs, sig: signal, onChars: (n) => prog.transcribing(n, expectedChars) });
   };
 
   const attempt = async (blob, mime, via) => {
@@ -229,6 +302,32 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     return { raw, via };
   };
 
+  /* v3.87 · a recording longer than 12 min arrives from packAudio already cut (inside pauses, or with a 2 s overlap): the pieces are sent INLINE, 3–4 at a time, and glued in time order.
+     One AbortController for all of them (the student's cancel, or one piece failing for good, stops the rest); the fingerprint cache keeps the finished text under the ORIGINAL file's key. */
+  const attemptChunks = async (chunks) => {
+    const ctrl = linkedController(signal), n = chunks.length, fracs = new Array(n).fill(0);
+    const bump = (i, f) => { fracs[i] = Math.max(fracs[i], Math.min(1, f)); prog.chunks(fracs); };
+    d.log("audio-chunks", { n, overlapped: chunks.filter((c) => c.overlapBefore > 0).length, parallel: parallelFor(n), bytes: chunks.map((c) => c.blob.size) });
+    prog.chunks(fracs);
+    const partsOf = async (blob) => {
+      if (blob.size <= CHUNK.inlineMaxBytes) return [{ inlineData: { mimeType: "audio/ogg", data: await readB64(blob) } }, { text: AUDIO_USER }];
+      /* the Files API is only the fallback for a piece too big for a request body */
+      if (!d.uploads) throw new Error("مقدرتش أرفع جزء من الملف الصوتي (كبير على الإرسال). جرّب ملف أصغر.");
+      const f = await d.upload({ apiKey, mimeType: "audio/ogg", blob, name: (file.name || "audio").slice(0, 90), signal: ctrl.signal, onProgress: () => {}, onProcessing: () => {}, activeWaitMs: 90000 });
+      if (!f || !f.fileUri) throw new Error("مقدرتش أرفع جزء من الملف الصوتي. جرّب تاني.");
+      return [{ fileData: { mimeType: f.mimeType || "audio/ogg", fileUri: f.fileUri } }, { text: AUDIO_USER }];
+    };
+    const one = async (c, i) => {
+      const csecs = Math.max(1, c.to - c.from), expected = Math.round(csecs * 14);
+      const raw = await runGuarded({ parts: await partsOf(c.blob), secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}`, onChars: (len) => bump(i, Math.min(0.97, len / expected)) });
+      fracs[i] = 1; prog.chunks(fracs);
+      const t = cleanTranscript(raw);
+      return hasSpeech(t) ? t : "";
+    };
+    const texts = await mapPool(chunks, parallelFor(n), one, ctrl);
+    return { raw: stitchChunks(texts, chunks.slice(1).map((c) => c.overlapBefore || 0)), via: "packed-chunks" };
+  };
+
   /* v3.42 · the upload is the slow part: shrink to 16 kHz mono Opus first (null = send the original as before). v3.84.8: the outcome (sizes or the reason for the fallback) goes to the debug log */
   let res, packed = null;
   const onReport = (r) => d.log("audio-pack", r.ok
@@ -237,7 +336,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   try { packed = await d.pack(file, { signal, onReport, onStatus: () => {}, onProgress: (p) => prog.packing(p.frac) }); } catch (e) { if (e && e.name === "AbortError") throw e; packed = null; d.log("audio-pack", { fallback: "pack-threw", error: String((e && e.message) || e).slice(0, 120) }); }
   aborted();
   if (packed && packed.blob) {
-    try { prog.packed(packed.before, packed.after); res = await attempt(packed.blob, "audio/ogg", "packed"); }
+    try { prog.packed(packed.before, packed.after); res = packed.chunks && packed.chunks.length > 1 ? await attemptChunks(packed.chunks) : await attempt(packed.blob, "audio/ogg", "packed"); }
     catch (e) { if (!(e && e.name !== "AbortError" && looksLikeFormatError(e))) throw e; res = null; d.log("audio-pack", { fallback: "google-refused-packed-format" }); }    // Google refused the packed file's format → the original goes as before
   } else prog.skipPacking();
 

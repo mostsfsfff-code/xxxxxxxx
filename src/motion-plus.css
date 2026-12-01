@@ -1,0 +1,73 @@
+/* ════════════════════════════════════════════════════════════
+   v3.89 · more motion (loaded AFTER styles.css, CSS only — no JS, no layout work)
+   Same rules as the v3.19 block: only transform / opacity / translate / scale / box-shadow, motion that answers a touch comes first,
+   ambient motion is slow and rare.  Everything here is switched off by the reduced-motion rule at the bottom.
+   ════════════════════════════════════════════════════════════ */
+@keyframes mpDown   { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: none; } }
+@keyframes mpUp     { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes mpGrow   { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes mpBubbleMe  { from { opacity: 0; transform: translateX(14px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes mpBubbleBot { from { opacity: 0; transform: translateX(-14px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes mpWiggle { 0%, 100% { rotate: 0deg; } 25% { rotate: -12deg; } 60% { rotate: 9deg; } }
+@keyframes mpTap    { 0% { transform: scale(1); } 40% { transform: scale(.88); } 100% { transform: scale(1); } }
+@keyframes mpRing   { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--teal-2) 45%, transparent); } to { box-shadow: 0 0 0 7px transparent; } }
+@keyframes mpFloat  { 0%, 100% { translate: 0 0; } 50% { translate: 0 -4px; } }
+@keyframes mpBadge  { 0% { transform: scale(0); } 70% { transform: scale(1.25); } 100% { transform: scale(1); } }
+
+/* the bar at the top slides down once; the logo reacts to a touch */
+.topbar { animation: mpDown .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+.wordmark { transition: transform .25s cubic-bezier(.3, 1.5, .5, 1); transform-origin: center; }
+.wordmark:active { transform: scale(.94) rotate(-2deg); }
+
+/* round icon buttons: a tap squashes them, the icon inside wiggles on hover */
+.iconbtn:active { animation: mpTap .28s ease; }
+.iconbtn svg, .btn svg { transition: transform .25s cubic-bezier(.3, 1.5, .5, 1); }
+
+/* cards that sit directly in a screen arrive one after the other (lists keep their own v3.19 stagger) */
+.page > .card, .page > section, .home-main > .card, .home-side > .card { animation: mpUp .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+.page > :nth-child(2) { animation-delay: .06s; }
+.page > :nth-child(3) { animation-delay: .12s; }
+.page > :nth-child(4) { animation-delay: .18s; }
+.page > :nth-child(n+5) { animation-delay: .24s; }
+
+/* progress bars fill from the reading side (the app is RTL: the bar grows from the right) */
+.prog-bar i { transform-origin: right center; animation: mpGrow .8s cubic-bezier(.2, .8, .2, 1) backwards; }
+[dir="ltr"] .prog-bar i { transform-origin: left center; }
+
+/* a field you click into gets one soft ring that spreads out */
+.input:focus, .chat-compose textarea:focus { animation: mpRing .6s ease-out; }
+
+/* chat: every new message slides in from its own side */
+.chat-msg.me  { animation: mpBubbleMe .32s cubic-bezier(.2, .9, .3, 1) backwards; }
+.chat-msg.bot { animation: mpBubbleBot .32s cubic-bezier(.2, .9, .3, 1) backwards; }
+
+/* sheets and dialogs: the content comes in after the sheet itself */
+.modal > * { animation: mpUp .4s cubic-bezier(.2, .8, .2, 1) backwards; }
+.modal > :nth-child(2) { animation-delay: .06s; }
+.modal > :nth-child(3) { animation-delay: .11s; }
+.modal > :nth-child(4) { animation-delay: .16s; }
+.modal > :nth-child(n+5) { animation-delay: .2s; }
+
+/* badges / counters pop when they appear */
+.iconbtn-badge i { animation: mpBadge .4s cubic-bezier(.3, 1.6, .5, 1) backwards; }
+
+/* upload / drop zone: lifts on hover, its icon bobs gently */
+.drop { transition: translate .2s ease, box-shadow .2s ease, border-color .2s ease; }
+.drop svg { animation: mpFloat 3.6s ease-in-out infinite; }
+
+@media (hover: hover) {
+  .btn:hover:not(:disabled) { translate: 0 -2px; }
+  .btn-teal:hover:not(:disabled), .btn-sun:hover:not(:disabled) { box-shadow: 0 16px 30px -14px rgba(7, 100, 94, .7); }
+  .iconbtn:hover svg { animation: mpWiggle .5s ease; }
+  .btn:hover svg { transform: translateX(-3px); }
+  .chip:hover { translate: 0 -2px; }
+  .drop:hover { translate: 0 -3px; box-shadow: var(--shadow-2); }
+}
+.chip { transition: translate .18s ease, background .2s ease, color .2s ease, border-color .2s ease, transform .15s ease; }
+.chip:active { transform: scale(.94); }
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar, .page > .card, .page > section, .home-main > .card, .home-side > .card, .prog-bar i, .chat-msg, .modal > *, .iconbtn-badge i, .drop svg,
+  .iconbtn:active, .iconbtn:hover svg, .input:focus, .chat-compose textarea:focus { animation: none !important; }
+  .btn:hover, .chip:hover, .drop:hover { translate: none !important; }
+}

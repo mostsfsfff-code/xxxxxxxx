@@ -6,6 +6,7 @@ import "@fontsource/cairo/600.css";
 import "@fontsource/cairo/700.css";
 import "@fontsource/cairo/900.css";
 import "./styles.css";
+import "./motion-plus.css";
 import App from "./App.jsx";
 import { loadBoot } from "./lib/storage.js";
 import { initVocab } from "./lib/vocab.js";

@@ -38,7 +38,7 @@ function TranscriptView({ item, onEdit }) {
   );
 }
 
-export default function SourceBox({ kind, items, imageUrl, busy = "", busyPct = 0, onCancelBusy, onFiles, onText, onRemove, onClear, onEditItem }) {
+export default function SourceBox({ kind, items, imageUrl, busy = "", busyPct = 0, note = "", onCancelBusy, onFiles, onText, onRemove, onClear, onEditItem }) {
   const lesson = kind === "lesson";
   const fileRef = useRef(null);
   const [over, setOver] = useState(false);
@@ -62,6 +62,8 @@ export default function SourceBox({ kind, items, imageUrl, busy = "", busyPct = 
           {onCancelBusy && <button type="button" className="btn btn-ghost" onClick={onCancelBusy} style={{ marginTop: 6 }}>إلغاء</button>}
         </div>
       )}
+
+      {note && note !== busy && <p className="doc-hint src-note" role="status" aria-live="polite">✓ {note}</p>}
 
       {items.length === 0 ? (
         <button type="button" data-over={over} className="drop" onClick={() => fileRef.current?.click()}>

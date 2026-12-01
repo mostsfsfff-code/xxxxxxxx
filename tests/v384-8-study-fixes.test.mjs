@@ -306,7 +306,8 @@ test("5a · honest stages: packing → uploading → processing → transcribing
   assert.match(snaps.find((s) => s.stage === "uploading").detail, /ميجا/);
   assert.match(snaps.find((s) => s.stage === "processing").label, /جاري تجهيز الملف على سيرفرات جوجل/);
   assert.match(snaps.find((s) => s.stage === "transcribing").label, /جاري تفريغ المحاضرة الصوتية/);
-  assert.ok(snaps.some((s) => /اتصغّر من 6\.0 لـ 1\.0 ميجا/.test(s.label)), "the new size is shown");
+  assert.ok(snaps.some((s) => s.label === "تم ضغط الصوت من 6.0 ميجا إلى 1.0 ميجا"), "the new size is shown");
+  assert.ok(snaps.filter((s) => s.stage !== "packing" || s.label.startsWith("تم ضغط")).slice(-1)[0].note === "تم ضغط الصوت من 6.0 ميجا إلى 1.0 ميجا", "the note survives until ready");
 });
 test("5b · without compression the same stages run (uploading fills 0–70 %) and the status line (onStatus) keeps working", async () => {
   const { deps } = audioDeps({ pack: async () => null }); const snaps = [], status = [];
@@ -340,18 +341,18 @@ test("5d · Files API: PROCESSING → ACTIVE is reported and polled 1 s, 2 s, 3 
 test("5e · packAudio: big files are no longer skipped silently — every fallback has a reason", async () => {
   assert.ok(PK.PACK.maxBytes >= AU.MAX_AUDIO, "the pack limit is the app's own limit (a ~100 MB lecture is ≈ 100.1 MiB)");
   assert.ok(PK.PACK.bitrate >= 16000 && PK.PACK.bitrate <= 24000, "speech bitrate 16–24 kbps");
-  const Enc = class { static isConfigSupported() { return Promise.resolve({ supported: true }); } }, Data = class {};
+  const Enc = class { static isConfigSupported() { return Promise.resolve({ supported: true }); } configure() {} close() {} }, Data = class {};
   const why = async (file, deps = { Enc, Data }) => { let r = null; const out = await PK.packAudio(file, { deps, onReport: (x) => { r = x; } }); assert.equal(out, null); return r.reason; };
-  assert.equal(await why(bigFile("a.mp3", 1)), "small-file");
+  assert.equal(await why(new File([new Uint8Array(2048)], "a.mp3")), "tiny-file");
   assert.equal(await why(bigFile("a.mp3", 5), { Enc: undefined, Data: undefined }), "no-webcodecs");
   assert.equal(await why({ size: 151 * MB, name: "a.mp3" }), "over-pack-limit");
-  assert.equal(await why(bigFile("big.webm", 20, "audio/webm")), "container-already-compact-or-not-cuttable");
+  assert.equal(await why(bigFile("big.webm", 20, "audio/webm")), "webm-needs-webcodecs-decoder-and-too-big-to-decode-whole");
   const hundred = { size: 105400000, name: "lecture.m4a", type: "audio/mp4", slice: () => ({ arrayBuffer: async () => new ArrayBuffer(32) }) };
   assert.match(await why(hundred), /^m4a-/, "a ~100 MB m4a reaches the planner (it is not skipped by size) and the reason is explicit");
   const logged = []; const { deps } = audioDeps({ pack: (f, o) => PK.packAudio(f, { ...o, deps: { Enc, Data } }), log: (t, d) => logged.push([t, d]), toWav: async () => new Blob([new Uint8Array(MB)]) });
   await AU.transcribeAudio(bigFile("c.webm", 20, "audio/webm"), { apiKey: "AIzaX", deps });
   const entry = logged.find(([t, d]) => t === "audio-pack" && d.fallback); assert.ok(entry, "the fallback reason reaches the debug log");
-  assert.equal(entry[1].fallback, "container-already-compact-or-not-cuttable"); assert.equal(entry[1].before, 20 * MB);
+  assert.equal(entry[1].fallback, "webm-needs-webcodecs-decoder-and-too-big-to-decode-whole"); assert.equal(entry[1].before, 20 * MB);
 });
 test("5f · packing a long mp3 / wav reads headers and one window at a time (never the whole recording)", async () => {
   const frames = 6000, frame = (i) => { const f = new Uint8Array(417); f.set([0xff, 0xfb, 0x90, 0x00], 0); f.fill(i & 127, 4); return f; };

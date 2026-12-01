@@ -40,7 +40,7 @@
 import { mergeGrounding } from "./sources.js";
 import * as Ring from "./keyring.js";
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
-import { MODELS, ALLOWED_MODELS, assertModel, clampLevel, clampBudget, isLessonTask, lessonFirstByteMs, lessonSilence } from "./models.js";
+import { MODELS, ALLOWED_MODELS, AUDIO_TEMPERATURE, assertModel, clampLevel, clampBudget, isLessonTask, lessonFirstByteMs, lessonSilence } from "./models.js";
 import { HEDGING, MODEL_FAST, MODEL_PRO, GATEWAY_URL, GATEWAY_TOKEN, API_BASE_URL, NET, PAID, cap, SERVICE_TIER } from "./config.js";
 import { tierOf, taskClass, mediaOf, estimateTokens, tierStages, planLanes, hedgeDelayMs, nextReadyIn, readyLanes, begin as laneBegin, noteOk, noteBusy, noteDead, noteTooBig, noteSlow, clearDead as clearDeadLanes, clearCool as clearCoolLanes, coolFor, setBias, isDead, isCooling, noteDistress, isDistressStatus, pickable } from "./router.js";
 import { makeGuard, REWRITE_AT, allowRetry, PROOF_TASK } from "./guard.js";
@@ -459,7 +459,8 @@ export const __resetLogprobMemo = (model) => { _lpMem.delete(model); _lpProbing.
 function genConfig(model, think, maxOut, task, logprobs) {
   const g = { maxOutputTokens: maxOut };
   if (logprobs) { g.responseLogprobs = true; g.logprobs = 5; }
-  if (is2x(model)) g.temperature = tempFor(task); // Gemini 3: keep Google's default temperature
+  if (/^audio/.test(String(task || ""))) g.temperature = AUDIO_TEMPERATURE;      // v3.88: the transcript is the same words every run, on every model
+  else if (is2x(model)) g.temperature = tempFor(task); // Gemini 3: keep Google's default temperature
   if (think) {
     const t = { ...think };
     // thought summaries stream while the model thinks → proof of life (never shown to the student)
@@ -705,7 +706,7 @@ export function busyError(last) {
 /* Which failures are worth another try? "Google is busy / the line dropped" is; a bad key, a blocked question, a dead model
    (404 / daily quota) or a bad file is not: retrying cannot change the answer. */
 export const isTransient = (e) => !!e && !e.fatal && !e.dead && !e.blocked && !e.thinking &&
-  (e.timeout || e.interrupted || e.netBeforeStart || e.emptyReply || [408, 429, 500, 502, 503, 504, 529].includes(e.status));
+  (e.timeout || e.busy || e.interrupted || e.netBeforeStart || e.emptyReply || [408, 429, 500, 502, 503, 504, 529].includes(e.status));
 
 /* v3.84: withBackoff / BACKOFF (wait 2 s → 4 s → 8 s and retry) were removed: a failed request hands over to the next lane at once, it is never slept on. */
 

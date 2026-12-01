@@ -82,8 +82,10 @@ test("ONE request: the recording untouched + a one-line instruction, no thinking
   assert.equal(Buffer.from(a.parts[0].inlineData.data, "base64").length, 5000, "the file is sent as it is (no re-encoding, no cutting, no speed-up)");
   assert.equal(a.parts[1].text, A.AUDIO_USER);
   assert.ok(A.AUDIO_SYSTEM.length < 900, "the instruction is short: it is paid for on every try");
-  assert.match(a.system, /Never translate/);
-  assert.match(a.system, /No timestamps, no speaker labels/, "no extra output tokens for things the lesson does not use");
+  assert.match(a.system, /VERBATIM/);
+  assert.match(a.system, /Never summarize, shorten, translate/, "v3.88: literal, no summary, no intro");
+  assert.match(a.system, /QRS, ECG, 85%/, "v3.88: medical terms, units and numbers in English / Latin form");
+  assert.match(a.system, /No timestamps, speaker labels/, "no extra output tokens for things the lesson does not use");
   assert.equal(r.text, TRANSCRIPT);
   assert.equal(r.cached, false);
 });
@@ -158,7 +160,8 @@ test("a bad key or a busy Google is NOT mistaken for a format problem (no conver
   for (const e of [Object.assign(new Error("API key not valid. Please pass a valid API key."), { status: 400 }), Object.assign(new Error("quota exceeded for audio input"), { status: 429 }), Object.assign(new Error("Google is busy"), { status: 503 })]) {
     const s = mk({ run: async (a) => { s.calls.run.push(a); throw e; } });
     await assert.rejects(() => A.transcribeAudio(rec("a.mp3", 5000, "audio/mpeg"), { apiKey: KEY, deps: s.deps }), (x) => x === e);
-    assert.equal(s.calls.run.length, 1);
+    /* v3.88: a busy Google (429 / 503) moves the request to the next STRONGER model (≤ 3 in all); a bad key is not retried */
+    assert.equal(s.calls.run.length, e.status === 400 ? 1 : 3);
     assert.equal(s.calls.wav, 0);
   }
   assert.ok(A.looksLikeFormatError(Object.assign(new Error("Unsupported MIME type"), { status: 400 })));
@@ -310,4 +313,34 @@ test("screens: the editor and the chat pass the key and show progress; analysing
   assert.ok(/busy = ""/.test(sb) && sb.includes("MP3") && sb.includes("i.audio"));
   assert.ok(!/ملفات الصوت والفيديو مش مدعومة/.test(src("lib/docs.js")), "audio is supported now");
   assert.match(src("lib/docs.js"), /ملفات الفيديو مش مدعومة/);
+});
+
+/* v3.86 · «تم ضغط الصوت من X ميجا إلى Y ميجا» */
+import { createAudioProgress, packedMessage } from "../src/lib/audio-progress.js";
+test("progress: the packed message uses the requested wording and stays on every later update", () => {
+  const seen = [];
+  const p = createAudioProgress({ packing: true, emit: (e) => seen.push(e) });
+  p.packing(0.5);
+  assert.equal(seen[0].note, "", "no note before the packing is done");
+  p.packed(45.2 * 1048576, 6.1 * 1048576);
+  assert.equal(seen[1].label, "تم ضغط الصوت من 45.2 ميجا إلى 6.1 ميجا");
+  p.uploading(1048576, 6 * 1048576); p.processing(2000); p.transcribing(10, 100);
+  for (const e of seen.slice(1)) assert.equal(e.note, "تم ضغط الصوت من 45.2 ميجا إلى 6.1 ميجا");
+  assert.equal(packedMessage(3 * 1048576, 0.04 * 1048576), "تم ضغط الصوت من 3.0 ميجا إلى 0.04 ميجا");
+});
+test("transcribeAudio: onProgress carries the packed note from the real pack result", async () => {
+  const seen = [];
+  const file = new File([new Uint8Array(5 * 1048576)], "lec.mp3", { type: "audio/mpeg" });
+  const blob = new Blob([new Uint8Array(700000)], { type: "audio/ogg" });
+  const deps = {
+    pack: async (f, o) => { o.onProgress({ frac: 0.5 }); return { blob, before: f.size, after: blob.size }; },
+    upload: async () => ({ fileUri: "files/x", mimeType: "audio/ogg" }),
+    run: async () => ({ text: "هذا نص المحاضرة الصوتية كامل وواضح" }),
+    cache: { get: async () => null, set: async () => {} },
+    lists: () => ({ fast: ["m"], pro: [] }), recall: () => null, remember() {}, forget() {}, log() {},
+  };
+  await A.transcribeAudio(file, { apiKey: "k", deps, onProgress: (p) => seen.push(p) });
+  const last = seen[seen.length - 1];
+  assert.equal(last.stage, "ready");
+  assert.match(last.note, /^تم ضغط الصوت من 5\.0 ميجا إلى 0\.7 ميجا$/);
 });

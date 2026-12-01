@@ -325,6 +325,9 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
   /* v3.41: a recording takes a while to turn into text (one request): while it does, the screen says so and no second batch of files / the analysis can start (it would not include the recording) */
   const [reading, setReading] = useState("");
   const [readingPct, setReadingPct] = useState(0);            // v3.84.8: one honest bar for pack → upload → Google processing → transcription (lib/audio-progress.js)
+  const [packNote, setPackNote] = useState("");               // «تم ضغط الصوت من X ميجا إلى Y ميجا»: stays after the packing stage, and a few seconds after the job ends
+  const packTimer = useRef(null);
+  useEffect(() => () => clearTimeout(packTimer.current), []);
   const [goWhenReady, setGoWhenReady] = useState(false);      // v3.84.8: «analyse as soon as the recording is ready»: one tap, no second wait in front of a disabled button
   const readAbortRef = useRef(null);
   /* v3.86 · what the material needs: free local guess at once, one tiny AI request only when unsure, the student can always change it */
@@ -338,12 +341,12 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
     const cur = itemsRef.current;
     const hasAudio = list.some(isAudio);
     const ctrl = new AbortController();
-    if (hasAudio) { readingRef.current = true; readAbortRef.current = ctrl; setReadingPct(0); setReading("بيجهّز الصوت…"); }
+    if (hasAudio) { clearTimeout(packTimer.current); setPackNote(""); readingRef.current = true; readAbortRef.current = ctrl; setReadingPct(0); setReading("بيجهّز الصوت…"); }
     try {
-      const { items: next, errors } = await readFiles(list, cur, { apiKey, signal: ctrl.signal, onStatus: () => {}, onProgress: (p) => { if (hasAudio) { setReading(p.detail && p.stage !== "packing" && p.stage !== "ready" ? `${p.label} · ${p.detail}` : p.label); setReadingPct(p.pct); } } });
+      const { items: next, errors } = await readFiles(list, cur, { apiKey, signal: ctrl.signal, onStatus: () => {}, onProgress: (p) => { if (hasAudio) { setReading(p.detail && p.stage !== "packing" && p.stage !== "ready" ? `${p.label} · ${p.detail}` : p.label); setReadingPct(p.pct); if (p.note) setPackNote(p.note); } } });
       if (next.length !== cur.length) { applyItems(next); warmConnection(apiKey); }
       setError(errors.length ? { msg: errors.slice(0, 3).join("\n") } : null);
-    } finally { if (hasAudio) { readingRef.current = false; readAbortRef.current = null; setReading(""); setReadingPct(0); } }
+    } finally { if (hasAudio) { readingRef.current = false; readAbortRef.current = null; setReading(""); setReadingPct(0); clearTimeout(packTimer.current); packTimer.current = setTimeout(() => setPackNote(""), 8000); } }
   }, [apiKey, applyItems]);
   const cancelReading = useCallback(() => { setGoWhenReady(false); if (readAbortRef.current) readAbortRef.current.abort(); }, []);
   /* v3.85 · a pasted YouTube link becomes a text item (the video is transcribed once, then it is study material like any other) */
@@ -647,7 +650,7 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
       <div className="stack ed-grid">
         <aside className="ed-side">
         {/* 1 · the source: any files and/or typed text */}
-        <SourceBox kind={kind} items={items} imageUrl={imageUrl} busy={reading} busyPct={readingPct} onCancelBusy={cancelReading} onEditItem={editItem} onFiles={addFiles} onText={addText} onRemove={removeItem} onClear={clearItems} />
+        <SourceBox kind={kind} items={items} imageUrl={imageUrl} busy={reading} busyPct={readingPct} note={packNote} onCancelBusy={cancelReading} onEditItem={editItem} onFiles={addFiles} onText={addText} onRemove={removeItem} onClear={clearItems} />
 
         {/* the note: tells the AI WHICH questions / pages to work on, and any extra instruction */}
         <div>

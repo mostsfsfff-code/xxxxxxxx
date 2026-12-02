@@ -111,7 +111,7 @@ const LISTS = () => ({ fast: ["gemini-3.6-flash"], pro: [] });
 const mk = (packed, over = {}) => {
   const calls = { run: [], upload: [] }, cache = new Map();
   return { calls, deps: {
-    cache: { get: async (k) => cache.get(k) || null, set: async (k, v) => { cache.set(k, v); } }, lists: LISTS, uploads: true,
+    cache: { get: async (k) => cache.get(k) || null, set: async (k, v) => { cache.set(k, v); } }, lists: LISTS, uploads: true, ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }),
     pack: async () => packed,
     run: async (a) => { calls.run.push(a); return { text: TRANSCRIPT }; },
     upload: async (a) => { calls.upload.push(a); a.onProgress && a.onProgress(a.blob.size, a.blob.size); return { fileUri: "https://g/files/x", mimeType: a.mimeType }; },

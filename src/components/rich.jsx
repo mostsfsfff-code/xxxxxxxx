@@ -141,8 +141,77 @@ function Lines({ s, cls }) {
   return <div className={cls ? `${cls} ml` : "ml"} dir={dirOf(s)}>{parts.map((x, i) => <p key={i} className="ml-l" dir={dirOf(x)}><Inline text={x} /></p>)}</div>;
 }
 
+/* ───────── v3.92 · visual blocks of «التفصيص»: a comparison table and a concept map (lib/visual.js decides WHETHER; this draws them, CSS animates them: 0 tokens) ───────── */
+
+/* the table: a tap on a column header spotlights that column (the others dim); a tap again clears it; rows arrive one after the other */
+function VisTable({ b }) {
+  const [hl, setHl] = useState(-1);
+  const wide = b.head.length > 3;
+  return (
+    <figure className="vz vz-table" data-wide={wide || undefined} aria-label="جدول مقارنة">
+      <div className="vz-scroll">
+        <table>
+          <thead>
+            <tr>
+              {b.head.map((h, j) => (
+                <th key={j} scope="col" dir={dirOf(h)} data-first={j === 0 || undefined} data-hl={hl === j || undefined}
+                  onClick={j ? () => setHl(hl === j ? -1 : j) : undefined} tabIndex={j ? 0 : undefined}
+                  onKeyDown={j ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setHl(hl === j ? -1 : j); } } : undefined}>
+                  <Inline text={h} />
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {b.rows.map((r, i) => (
+              <tr key={i} style={{ "--i": i }}>
+                {r.map((c, j) => j === 0
+                  ? <th key={j} scope="row" dir={dirOf(c)}><Inline text={c} /></th>
+                  : <td key={j} dir={dirOf(c)} data-dim={(hl >= 0 && hl !== j) || undefined} data-hl={hl === j || undefined}><Inline text={c} /></td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </figure>
+  );
+}
+
+/* the map: the topic in the middle of the top, its branches below (a vertical tree reads well on a phone); a tap on a branch folds / unfolds its leaves */
+function VisMap({ b }) {
+  const [shut, setShut] = useState(() => new Set());
+  const flip = (i) => setShut((p) => { const n = new Set(p); if (n.has(i)) n.delete(i); else n.add(i); return n; });
+  return (
+    <figure className="vz vz-map" aria-label="خريطة ذهنية">
+      <div className="vz-root" dir={dirOf(b.root)}><Inline text={b.root} /></div>
+      <ul className="vz-branches">
+        {b.branches.map((br, i) => {
+          const open = !shut.has(i);
+          return (
+            <li key={i} className="vz-branch" style={{ "--i": i }} data-c={i % 6} data-open={open}>
+              <button type="button" className="vz-bh" aria-expanded={br.leaves.length ? open : undefined} dir={dirOf(br.label)}
+                onClick={br.leaves.length ? () => flip(i) : undefined} data-leaf={!br.leaves.length || undefined}>
+                <i aria-hidden="true" /><span><Inline text={br.label} /></span>{br.leaves.length > 0 && <small aria-hidden="true">{br.leaves.length}</small>}
+              </button>
+              {open && br.leaves.length > 0 && (
+                <ul className="vz-leaves">
+                  {br.leaves.map((l, j) => <li key={j} style={{ "--j": j }} dir={dirOf(l)}><Inline text={l} /></li>)}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </figure>
+  );
+}
+
 function Block({ b }) {
   switch (b.t) {
+    case "table":
+      return <VisTable b={b} />;
+    case "map":
+      return <VisMap b={b} />;
     case "h":
       return <h4><i /><span><Inline text={b.s} /></span></h4>;
     case "li": {

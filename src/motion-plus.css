@@ -66,8 +66,99 @@
 .chip { transition: translate .18s ease, background .2s ease, color .2s ease, border-color .2s ease, transform .15s ease; }
 .chip:active { transform: scale(.94); }
 
+/* ════════════════════════════════════════════════════════════
+   v3.92 · visual blocks of «التفصيص»: comparison table + concept map (rich.jsx draws them, lib/visual.js decides when).
+   Only transform / opacity animate; the reduced-motion rule at the end switches every one off.
+   ════════════════════════════════════════════════════════════ */
+:root { --vz-1: #0B8A82; --vz-2: #7461EE; --vz-3: #EA5A45; --vz-4: #1E8FD6; --vz-5: #D99410; --vz-6: #2FA56B; }
+:root[data-theme="dark"] { --vz-1: #2CC4B6; --vz-2: #9384FF; --vz-3: #FF7F6D; --vz-4: #44B0EE; --vz-5: #F2B134; --vz-6: #52D39A; }
+@keyframes vzRow  { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes vzPop  { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: none; } }
+@keyframes vzSlide { from { opacity: 0; transform: translateX(var(--vz-from, 14px)); } to { opacity: 1; transform: none; } }
+@keyframes vzGrow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+
+.vz { margin: 12px 0 14px; padding: 0; }
+.vz-scroll { overflow-x: auto; border: 1.5px solid var(--line-2); border-radius: var(--r-2, 14px); background: var(--card); -webkit-overflow-scrolling: touch; }
+.vz-table table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14.5px; line-height: 1.55; }
+.vz-table[data-wide] table { min-width: 460px; }
+.vz-table th, .vz-table td { padding: 9px 11px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); transition: opacity .25s ease, background-color .25s ease; }
+.vz-table thead th { background: var(--card-3); color: var(--ink); font-weight: 800; font-size: 13.5px; position: sticky; top: 0; }
+.vz-table thead th[data-first] { background: var(--card-2); }
+.vz-table thead th:not([data-first]) { cursor: pointer; }
+.vz-table thead th:not([data-first]):focus-visible { outline: 2px solid var(--acc, var(--vz-1)); outline-offset: -2px; }
+.vz-table tbody th { background: var(--card-2); color: var(--ink-2); font-weight: 800; font-size: 13.5px; width: 26%; min-width: 92px; }
+.vz-table tbody tr:last-child th, .vz-table tbody tr:last-child td { border-bottom: 0; }
+.vz-table tbody tr { animation: vzRow .45s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i, 0) * 70ms + 60ms); }
+.vz-table td[data-dim] { opacity: .35; }
+.vz-table td[data-hl], .vz-table thead th[data-hl] { background: rgba(var(--acc-rgb, 11, 138, 130), .14); }
+.vz-table thead th[data-hl] { color: var(--acc-ink, var(--ink)); }
+
+.vz-map { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+.vz-root { align-self: center; max-width: 92%; padding: 9px 18px; border-radius: 999px; text-align: center; font-weight: 800; font-size: 15px; color: #fff;
+  background: linear-gradient(135deg, var(--vz-1), var(--vz-4)); box-shadow: 0 8px 18px -10px rgba(11, 138, 130, .7); animation: vzPop .45s cubic-bezier(.3, 1.5, .5, 1) backwards; }
+.vz-branches { list-style: none; margin: 0; padding: 14px 0 0; display: flex; flex-direction: column; gap: 10px; position: relative; }
+.vz-branch { --c: var(--vz-1); position: relative; padding-inline-start: 22px; animation: vzSlide .45s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i, 0) * 80ms + 150ms); }
+.vz-branch[data-c="1"] { --c: var(--vz-2); } .vz-branch[data-c="2"] { --c: var(--vz-3); } .vz-branch[data-c="3"] { --c: var(--vz-4); }
+.vz-branch[data-c="4"] { --c: var(--vz-5); } .vz-branch[data-c="5"] { --c: var(--vz-6); }
+[dir="ltr"] .vz-branch, [dir="ltr"].vz .vz-branch { --vz-from: -14px; }
+.vz-branch::before { content: ""; position: absolute; inset-inline-start: 7px; top: -10px; bottom: -10px; width: 2px; background: var(--c); opacity: .35; border-radius: 2px; transform-origin: top; animation: vzGrow .5s ease backwards; animation-delay: calc(var(--i, 0) * 80ms + 120ms); }
+.vz-branch:last-child::before { bottom: calc(100% - 20px); }
+.vz-branch::after { content: ""; position: absolute; inset-inline-start: 7px; top: 19px; width: 15px; height: 2px; background: var(--c); opacity: .5; }
+.vz-bh { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 12px; border-radius: 12px; cursor: pointer; font-weight: 800; font-size: 14.5px; line-height: 1.5; color: var(--ink);
+  background: color-mix(in srgb, var(--c) 13%, var(--card)); border: 1.5px solid color-mix(in srgb, var(--c) 45%, transparent); transition: transform .15s ease, background-color .2s ease; }
+.vz-bh[data-leaf] { cursor: default; }
+.vz-bh:active:not([data-leaf]) { transform: scale(.975); }
+.vz-bh:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+.vz-bh i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.vz-bh span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.vz-bh small { flex: none; min-width: 22px; padding: 1px 7px; border-radius: 999px; text-align: center; font-size: 11.5px; font-weight: 800; color: var(--ink-2); background: var(--card-3); }
+.vz-leaves { list-style: none; margin: 6px 0 2px; padding: 0; padding-inline-start: 14px; display: flex; flex-direction: column; gap: 5px; }
+.vz-leaves li { position: relative; padding: 5px 11px; border-radius: 10px; font-size: 14px; line-height: 1.55; color: var(--ink-2); background: var(--card-2); border-inline-start: 3px solid var(--c);
+  animation: vzRow .35s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--j, 0) * 55ms); }
+
+
+/* ════════════════════════════════════════════════════════════
+   v3.93 · the round «flashcards» button of a lecture and its study window (components/CardsFab.jsx). transform / opacity only.
+   ════════════════════════════════════════════════════════════ */
+@keyframes fcIn { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+@keyframes fcSpin { to { transform: rotate(360deg); } }
+.fc-fab { position: fixed; z-index: 45; inset-inline-start: 18px; bottom: calc(20px + env(safe-area-inset-bottom)); width: 58px; height: 58px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #fff;
+  background: linear-gradient(135deg, var(--vz-2, #7461EE), var(--vz-4, #1E8FD6)); box-shadow: 0 14px 30px -10px rgba(80, 90, 220, .75), 0 2px 0 rgba(255, 255, 255, .25) inset; transition: transform .15s ease; animation: fcIn .4s cubic-bezier(.3, 1.4, .5, 1) backwards; }
+.fc-fab:hover { transform: translateY(-2px); }
+.fc-fab:active { transform: scale(.94); }
+.fc-fab:focus-visible { outline: 3px solid var(--vz-2, #7461EE); outline-offset: 3px; }
+.fc-spin { width: 24px; height: 24px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .35); border-top-color: #fff; animation: fcSpin .8s linear infinite; }
+.fc-badge { position: absolute; top: -4px; inset-inline-end: -4px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; display: grid; place-items: center; font-size: 12px; font-weight: 900; color: #fff; background: var(--vz-3, #EA5A45); border: 2px solid var(--bg, #fff); }
+.fc-toast { position: fixed; z-index: 46; inset-inline-start: 14px; inset-inline-end: 14px; bottom: calc(92px + env(safe-area-inset-bottom)); max-width: 420px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 16px; font-weight: 700; font-size: 14px; color: var(--ink); background: var(--card); border: 1.5px solid var(--vz-3, #EA5A45); box-shadow: 0 12px 28px -14px rgba(0, 0, 0, .5); animation: fcIn .25s ease backwards; }
+.fc-toast span { flex: 1; }
+
+.fc-modal { text-align: center; }
+.fc-bar { height: 6px; border-radius: 6px; overflow: hidden; background: var(--card-3); margin: 2px 0 8px; }
+.fc-bar i { display: block; height: 100%; transform-origin: inline-start; background: linear-gradient(90deg, var(--vz-1, #0B8A82), var(--vz-4, #1E8FD6)); transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
+[dir="rtl"] .fc-bar i, .fc-modal .fc-bar i { transform-origin: right; }
+.fc-count { display: block; opacity: .7; margin-bottom: 8px; }
+.fc-stage { perspective: 1100px; cursor: pointer; margin: 4px 0 14px; outline: none; }
+.fc-stage:focus-visible .fc-card { box-shadow: 0 0 0 3px var(--vz-2, #7461EE); }
+.fc-card { display: grid; position: relative; transform-style: preserve-3d; transition: transform .5s cubic-bezier(.3, .9, .3, 1); border-radius: 22px; }
+.fc-card[data-flip] { transform: rotateY(180deg); }
+.fc-face { grid-area: 1 / 1; min-height: 190px; padding: 22px 18px; border-radius: 22px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; -webkit-backface-visibility: hidden; backface-visibility: hidden;
+  background: var(--card); border: 1.5px solid var(--line-2); box-shadow: 0 14px 30px -18px rgba(0, 0, 0, .45); }
+.fc-face p { margin: 0; font-size: 19px; font-weight: 800; line-height: 1.8; overflow-wrap: anywhere; }
+.fc-back { transform: rotateY(180deg); background: color-mix(in srgb, var(--vz-1, #0B8A82) 9%, var(--card)); border-color: color-mix(in srgb, var(--vz-1, #0B8A82) 45%, transparent); }
+.fc-tag { font-weight: 800; opacity: .65; font-size: 13px; }
+.fc-hint { opacity: .7; font-size: 13px; }
+.fc-blank { display: inline-block; min-width: 3.2em; padding: 0 .4em; margin: 0 .15em; border-radius: 10px; color: var(--vz-2, #7461EE); background: color-mix(in srgb, var(--vz-2, #7461EE) 16%, transparent); border-bottom: 2.5px solid var(--vz-2, #7461EE); }
+.fc-hit { padding: 0 .35em; border-radius: 8px; font-weight: 900; color: var(--ink); background: color-mix(in srgb, var(--vz-1, #0B8A82) 24%, transparent); }
+.fc-show { min-height: 56px; font-size: 18px; }
+.fc-done { padding: 6px 0 2px; }
+
 @media (prefers-reduced-motion: reduce) {
   .topbar, .page > .card, .page > section, .home-main > .card, .home-side > .card, .prog-bar i, .chat-msg, .modal > *, .iconbtn-badge i, .drop svg,
-  .iconbtn:active, .iconbtn:hover svg, .input:focus, .chat-compose textarea:focus { animation: none !important; }
+  .iconbtn:active, .iconbtn:hover svg, .input:focus, .chat-compose textarea:focus,
+  .vz-table tbody tr, .vz-root, .vz-branch, .vz-branch::before, .vz-leaves li { animation: none !important; }
+  .vz-bh, .vz-table th, .vz-table td { transition: none !important; }
+  .fc-fab, .fc-toast { animation: none !important; }
+  .fc-card, .fc-fab, .fc-bar i { transition: none !important; }
+  .fc-spin { animation-duration: 2.4s !important; }
   .btn:hover, .chip:hover, .drop:hover { translate: none !important; }
 }

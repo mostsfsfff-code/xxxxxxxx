@@ -286,7 +286,7 @@ function audioDeps(over = {}) {
     upload: async ({ blob, onProgress, onProcessing }) => { calls.upload++; onProgress(blob.size / 2, blob.size); onProgress(blob.size, blob.size); onProcessing({ state: "PROCESSING", waitedMs: 0 }); onProcessing({ state: "PROCESSING", waitedMs: 6000 }); return { fileUri: "https://g/files/x", mimeType: "audio/ogg" }; },
     run: async ({ onText }) => { calls.run++; onText("a".repeat(100)); onText("a".repeat(9000)); return { text: TRANSCRIPT }; },
     recall: (k) => mem.get(k) || null, remember: (k, _a, f) => mem.set(k, f), forget: (k) => mem.delete(k), log: (t, d) => logs.push([t, d]),
-    uploads: true, ...over,
+    uploads: true, ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }), ...over,
   };
   return { deps, calls, logs, mem, store };
 }

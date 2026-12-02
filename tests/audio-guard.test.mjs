@@ -14,6 +14,7 @@ import * as M from "../src/lib/models.js";
 import * as L from "../src/lib/audioloop.js";
 import * as T from "../src/lib/transcribe-model.js";
 import * as A from "../src/lib/audio.js";
+import * as TERMS from "../src/lib/audioterms.js";
 
 installFetch();
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -28,7 +29,7 @@ const rec = () => new File([bytes(5000)], "a.mp3", { type: "audio/mpeg" });
 const LISTS = () => ({ fast: ["gemini-3.5-flash-lite", "gemini-3.6-flash"], pro: ["gemini-3.8-pro"] });
 const mk = (over = {}) => {
   const calls = { run: [], via: [], log: [] };
-  const deps = { cache: { get: async () => null, set: async () => {} }, lists: LISTS, uploads: false, run: async (a) => { calls.run.push(a); return { text: GOOD }; }, log: (t, d2) => calls.log.push([t, d2]), tmodel: "", ...over };
+  const deps = { cache: { get: async () => null, set: async () => {} }, lists: LISTS, uploads: false, ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }),  run: async (a) => { calls.run.push(a); return { text: GOOD }; }, log: (t, d2) => calls.log.push([t, d2]), tmodel: "", ...over };
   return { calls, deps };
 };
 const abortErr = () => Object.assign(new Error("abort"), { name: "AbortError" });
@@ -53,7 +54,8 @@ test("prompt: literal, Arabic explanation, ONE strict example that keeps medical
   assert.match(p, /Arterial blood pressure/); assert.match(p, /0\.77 mmHg/);
   assert.equal((p.match(/e\.g\./g) || []).length, 1, "exactly one example");
   assert.match(p, /\[NO_SPEECH\]/);
-  assert.match(A.AUDIO_USER, /Medical terms, units and abbreviations stay in English/, "and the per-piece request repeats it in one line");
+  assert.match(A.AUDIO_USER, /medical \/ scientific lecture/); assert.match(A.AUDIO_USER, /Cancellous, Sesamoid/);
+  assert.ok(A.AUDIO_USER.length < 260 && !/\n/.test(A.AUDIO_USER), "one line, sent with every piece");
 });
 test("v3.89: temperature is NOT forced for the audio task — Gemini 3 keeps Google's default, like every other Gemini 3 request", async () => {
   assert.ok(!("AUDIO_TEMPERATURE" in M));
@@ -225,4 +227,101 @@ test("source wiring (read with fileURLToPath): the guard, the loop module and th
   assert.match(src("lib/audio.js"), /createLoopDetector/); assert.match(src("lib/audio.js"), /nextStronger/); assert.match(src("lib/audio.js"), /cutLoops/);
   assert.match(src("lib/audio.js"), /getTranscribeModel/); assert.match(src("lib/models.js"), /TRANSCRIBE_MODEL = "gemini-3\.5-transcribe"/);
   assert.ok(!/gemini-3\.5-transcribe/.test(src("lib/gemini.js")), "the engine does not know the model: it is reached only through transcribe-model.js");
+});
+
+/* ── v3.90 · accuracy: Flash first, Flash-Lite last; the model of every piece is logged; the English terms are held to ONE spelling ── */
+const REAL_LISTS = () => ({ fast: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], pro: ["gemini-3.8-pro", "gemini-3.6-flash", "gemini-3.8-flash"] });   // the app's own shape: `fast` holds the Lite models
+test("audioModelOrder (v3.91): gemini-3.1-flash-lite FIRST, then Flash, then Pro, every other Lite LAST (the order inside a rank is kept)", () => {
+  assert.deepEqual(M.audioModelOrder([...REAL_LISTS().fast, ...REAL_LISTS().pro]), ["gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.8-pro", "gemini-3.5-flash-lite"]);
+  assert.deepEqual(M.audioModelOrder(["gemini-3.5-flash-lite", "gemini-3.6-flash"]), ["gemini-3.6-flash", "gemini-3.5-flash-lite"], "no 3.1 Lite in the list: Flash first, the other Lite last");
+  assert.deepEqual(M.audioModelOrder(["gemini-3.6-flash", "gemini-3.6-flash"]), ["gemini-3.6-flash"]);
+  assert.deepEqual(M.audioModelOrder(null), []);
+  assert.equal(M.MODELS.audio, "gemini-3.1-flash-lite", "the name lives in ONE place (models.js)");
+});
+test("the audio request names gemini-3.1-flash-lite first, Flash / Pro only after it — also when the Flash quota is nearly spent (audio is not a utility job)", async () => {
+  const { calls, deps } = mk({ lists: REAL_LISTS });
+  await A.transcribeAudio(rec(), { apiKey: KEY, deps });
+  assert.deepEqual(calls.run[0].models, ["gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.8-pro", "gemini-3.5-flash-lite"]);
+  assert.match(src("lib/quota.js"), /const UTILITY = \/\^words\/;/, "only the word list is moved to Lite");
+  const all = [...REAL_LISTS().fast, ...REAL_LISTS().pro];
+  assert.deepEqual(Q.orderForTask(KEY, "audio", all), all, "quota.js never reshuffles the audio order");
+});
+test("a loop on gemini-3.1-flash-lite escalates to Flash (the next stronger), then Pro — never sideways to the other Lite", async () => {
+  const { calls, deps } = mk({ lists: REAL_LISTS });
+  deps.run = async (a) => { calls.run.push(a); if (calls.run.length <= 2) return streamer("بداية. " + PARA.repeat(60), a.models[0])(a); return { text: GOOD, model: a.models[0] }; };
+  await A.transcribeAudio(rec(), { apiKey: KEY, deps });
+  assert.equal(calls.run[0].models[0], "gemini-3.1-flash-lite");
+  assert.deepEqual(calls.run[1].models, ["gemini-3.6-flash"]);
+  assert.deepEqual(calls.run[2].models, ["gemini-3.8-pro"]);
+});
+test("a loop on Flash escalates to Pro (the next stronger), never down to Lite", async () => {
+  const { calls, deps } = mk({ lists: REAL_LISTS });
+  deps.run = async (a) => { calls.run.push(a); if (calls.run.length === 1) return streamer("بداية. " + PARA.repeat(60), "gemini-3.6-flash")(a); return { text: GOOD, model: a.models[0] }; };
+  await A.transcribeAudio(rec(), { apiKey: KEY, deps });
+  assert.deepEqual(calls.run[1].models, ["gemini-3.8-pro"]);
+});
+test("terms: latinDensity · glossary · glossaryNote · suspectPieces", () => {
+  const ar = (n, k = 0) => Array.from({ length: n }, (_, i) => `كلمة${i + k}`).join(" ");
+  assert.equal(TERMS.latinDensity("").words, 0);
+  const d = TERMS.latinDensity("العظم الـ Cancellous بيبقى 0.77 mmHg و Sesamoid");
+  assert.equal(d.words, 8); assert.equal(d.latin, 3);
+  const g = TERMS.createGlossary(); g.add("الـ Cancellous bone و Cancellous و Sesamoid و cortical و ECG");
+  assert.equal(g.top()[0], "Cancellous"); assert.ok(!g.top().includes("ECG"), "words of 3 letters or fewer are not terms");
+  assert.equal(TERMS.glossaryNote(["a1234", "b1234"]), null, "fewer than 5 terms: nothing to say yet");
+  const note = TERMS.glossaryNote(["Cancellous", "Sesamoid", "Trabecular", "Cortical", "Periosteum"]);
+  assert.match(note, /^English terms already heard in this lecture, spelled correctly/); assert.match(note, /only where you really hear them/); assert.match(note, /Cancellous, Sesamoid/);
+  assert.ok(TERMS.glossaryNote(Array.from({ length: 200 }, (_, i) => `Termnumber${i}`)).length < 700, "bounded");
+  const good = ar(100) + " " + Array.from({ length: 30 }, (_, i) => `Term${"abcdefghijklmnopqrstuvwxyz"[i % 26]}${i}`).join(" ");
+  assert.deepEqual(TERMS.suspectPieces([good, ar(130), good, ar(140, 500)]), [1, 3]);
+  assert.deepEqual(TERMS.suspectPieces([ar(130), ar(140, 500)]), [], "no piece keeps English: nothing to compare with (maybe an Arabic-only lecture)");
+  assert.deepEqual(TERMS.suspectPieces([good, ar(20)]), [], "a short piece is not judged");
+  assert.equal(TERMS.suspectPieces([good, ar(130), ar(131, 1), ar(132, 2), ar(133, 3), ar(134, 4)]).length, 3, "at most 3 re-writes");
+});
+
+/* v3.91 · a 6-piece lecture: every piece is heard ONCE (Lite first); nothing is re-sent as audio; ONE text request restores the terms afterwards */
+const arw = (n, k = 0) => Array.from({ length: n }, (_, i) => `جملة${i + k}`).join(" ");
+const eng = (k) => arw(100, k * 200) + " " + ["Cancellous", "Sesamoid", "Trabecular", "Cortical", "Periosteum", "Osteoblast", "Metaphysis", "Diaphysis", "Epiphysis", "Articular"].map((t, i) => `${t}${k}x`.replace(/\dx$/, "")).join(" ") + " " + Array.from({ length: 20 }, (_, i) => ["bone", "marrow", "plate", "canal"][i % 4] + String.fromCharCode(97 + i)).join(" ");
+test("job (v3.91): 6 pieces = 6 requests (Lite first), NO audio re-send to Pro; later pieces carry the glossary; every piece carries the expected terms; ONE text correction at the end", async () => {
+  fresh();
+  const chunks = Array.from({ length: 6 }, (_, i) => ({ blob: new Blob([new Uint8Array(2000 + i)], { type: "audio/ogg" }), from: i * 300, to: (i + 1) * 300, overlapBefore: 0 }));
+  const logs = [], seenParts = [], gerCalls = [], saved = [], statuses = [];
+  const { calls, deps } = mk({
+    lists: REAL_LISTS, staggerMs: 0, keyCount: 0, log: (t, x) => logs.push([t, x]), cache: { get: async () => null, set: async (k, v) => { saved.push(v); } },
+    pack: async (f, o) => { o.onProgress({ frac: 1 }); return { blob: new Blob([new Uint8Array(9000)]), before: f.size, after: 9000, chunks }; },
+    ger: async (text, o) => { gerCalls.push({ text, o }); return { text: text.replace("جملة0 ", "FIXED "), n: 7, replaced: 9, ms: 4200, model: "gemini-3.6-flash" }; },
+  });
+  deps.run = async (a) => {
+    calls.run.push(a);
+    const i = atob(a.parts[0].inlineData.data).length - 2000;
+    seenParts.push({ i, n: a.parts.length, texts: a.parts.slice(1).map((p) => p.text), models: a.models });
+    await new Promise((r) => setTimeout(r, 6));
+    return { text: eng(i), model: a.models[0] };
+  };
+  const TERMS_IN = ["Cancellous", "Sesamoid"];
+  const r = await A.transcribeAudio(new File([bytes(5 * 1048576)], "bone.mp3", { type: "audio/mpeg" }), { apiKey: KEY, deps, terms: TERMS_IN, onStatus: (s) => statuses.push(s) });
+  assert.equal(r.via, "packed-chunks");
+  assert.equal(calls.run.length, 6, "every piece once: the Pro gate that re-sent «Arabized» pieces as audio is gone");
+  assert.ok(calls.run.every((a) => a.models[0] === "gemini-3.1-flash-lite" && a.models.length > 1), "Lite first, with the whole fail-over list behind it");
+  assert.ok(seenParts.every((p) => /^Words likely to be spoken in this lecture/.test(p.texts.at(-1)) && /Cancellous, Sesamoid/.test(p.texts.at(-1))), "the expected terms ride on EVERY request, last");
+  assert.ok(seenParts.some((p) => p.i >= 4 && p.n === 4 && /^English terms already heard in this lecture/.test(p.texts[1])), "a piece that started after others finished carries the glossary too");
+  assert.ok(seenParts.filter((p) => p.i < 2).every((p) => p.n === 3), "the first pieces have only the expected terms");
+  assert.equal(gerCalls.length, 1, "ONE correction request for the whole lecture");
+  assert.deepEqual(gerCalls[0].o.terms, TERMS_IN); assert.ok(gerCalls[0].o.models.includes("gemini-3.6-flash"));
+  for (let k = 0; k < 6; k++) assert.ok(gerCalls[0].text.includes(`جملة${k * 200 + 1} `), `the merged Lite text of piece ${k} goes in`);
+  assert.ok(r.text.startsWith("FIXED ") && saved[0].text === r.text, "the corrected text is returned AND remembered");
+  assert.equal(r.timing.ger, 4200); assert.equal(r.timing.gerN, 7); assert.equal(r.timing.lite, true); assert.equal(r.timing.retries, 0);
+  assert.match(statuses.at(-1), /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ Lite [\d.]+ث · تصحيح طبي 4\.2ث \(7 مصطلح\)$/);
+  const tl = logs.find(([t]) => t === "audio-timing")[1];
+  assert.deepEqual([tl.gerMs, tl.gerTerms, tl.gerReplaced, tl.terms], [4200, 7, 9, 2]);
+  assert.ok(!logs.some(([t]) => t === "audio-terms"), "the old Pro re-write gate logs nothing any more");
+  const times = logs.filter(([t]) => t === "audio-chunk-time").map(([, x]) => x);
+  assert.equal(times.length, 6); assert.ok(times.every((x) => x.model === "gemini-3.1-flash-lite"), "the model of every piece is logged");
+});
+test("job: when every piece kept its English, nothing is re-written", async () => {
+  fresh();
+  const chunks = Array.from({ length: 3 }, (_, i) => ({ blob: new Blob([new Uint8Array(2000 + i)], { type: "audio/ogg" }), from: i * 300, to: (i + 1) * 300, overlapBefore: 0 }));
+  const { calls, deps } = mk({ lists: REAL_LISTS, staggerMs: 0, keyCount: 0, pack: async (f, o) => { o.onProgress({ frac: 1 }); return { blob: new Blob([new Uint8Array(9000)]), before: f.size, after: 9000, chunks }; } });
+  deps.run = async (a) => { calls.run.push(a); const i = atob(a.parts[0].inlineData.data).length - 2000; return { text: eng(i), model: a.models[0] }; };
+  await A.transcribeAudio(new File([bytes(5 * 1048576)], "bone.mp3", { type: "audio/mpeg" }), { apiKey: KEY, deps });
+  assert.equal(calls.run.length, 3);
 });

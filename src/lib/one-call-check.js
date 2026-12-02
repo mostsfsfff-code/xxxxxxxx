@@ -4,6 +4,7 @@
    3. postCheck       deterministic checks in code (no request): the letter, the option marks, the numbers, the glossary's bad renderings.
                       A bad rendering is repaired in code; a contradiction asks for ONE escalation (analysis.js) or shows the «راجع» badge. */
 
+import { normalizeVisual } from "./visual.js";
 import { fixBadForms, hasBadForm } from "./nursing-dict.js";
 import { stripLangTag } from "./text.js";
 import { STD_ACR } from "./accuracy.js";
@@ -185,8 +186,11 @@ export function composeLesson(out, H, { tier = "medium", stem = "" } = {}) {
   const answer = !raw ? "" : letters.length
     ? `${H.answer}\n- **${letters.join(", ")})**${reasonLines.length ? ` ${reasonLines[0]}` : ""}${reasonLines[1] ? `\n${reasonLines[1]}` : ""}`
     : `${H.answer}\n- **${raw}**${reasonLines[0] ? `\n- ${reasonLines[0]}` : ""}${reasonLines[1] ? `\n${reasonLines[1]}` : ""}`;
-  const explanation = [part(H.ask, "ask"), part(H.decode, "decode"), part(H.basics, "basics"), part(H.steps, "steps"), part(H.options, "options"), answer, part(H.vary, "vary"), part(H.memo, "memo")].filter(Boolean).join("\n\n");
-  return { explanation, tricks: gateTricks(out.tricks, !!out.memo, { stem }), options: optionsText, memoShown: !!out.memo };
+  /* v3.92 · the optional visual (a comparison table / a concept map): kept only when it passes the lean worth gate of lib/visual.js, else dropped silently */
+  const vz = normalizeVisual(out.visual);
+  const visual = vz ? `${vz.kind === "table" ? (H.compare || "## 📊") : (H.map || "## 🗺️")}\n${vz.text}` : "";
+  const explanation = [part(H.ask, "ask"), part(H.decode, "decode"), part(H.basics, "basics"), part(H.steps, "steps"), part(H.options, "options"), answer, part(H.vary, "vary"), visual, part(H.memo, "memo")].filter(Boolean).join("\n\n");
+  return { explanation, tricks: gateTricks(out.tricks, !!out.memo, { stem }), options: optionsText, memoShown: !!out.memo, visual: vz ? vz.kind : null };
 }
 
 /* ───────── 2 · the brief the trust layer reads ───────── */

@@ -18,6 +18,9 @@
    The raw file is uploaded ONLY when packing is technically impossible, and the reason is always reported through `onReport` (the app writes it to the debug log):
      no-webcodecs (no AudioEncoder: there is nothing that can make Opus), opus-config-unsupported, over-pack-limit, tiny-file,
      <format>-needs-webcodecs-decoder-and-too-big-to-decode-whole, decode-failed, encoder-failed, not-smaller-than-original (the original is already smaller than 20 kbps Opus).
+   v3.91 · BEFORE the compression the decoded speech goes through a light local clean-up (OfflineAudioContext: high-pass 100 Hz → +3 dB presence at 2.8 kHz → gentle compressor)
+   so a weak room, a distant lecturer or a boomy phone microphone reach the speech-to-text model clearer (consonants are what separates «Cancellous» from «كامسل»).
+   It works on ~20 s windows with a short run-in (no clicks at the joins) and falls back to the raw samples, silently, at the first error or memory problem.
    This module never throws a problem at the student; the only exception is the student's own cancel (AbortError).
    Everything that touches the browser is injectable (`deps`), and the pure parts (Ogg writer, demuxers, resampler, PCM reader) are exported and tested. */
 
@@ -34,6 +37,18 @@ export const PACK = {
   wholeMax: 12 * 1024 * 1024,     // containers the AudioContext fallback cannot cut are decoded whole only up to this size
   minGain: 1,                     // the packed file must be SMALLER than the original, else the original (already compact) is sent
   complexity: 8,                  // Opus encoder complexity: cheap at 16 kHz mono, better quality at 20 kbps
+  clean: true,                    // v3.91: the local speech clean-up before the encoder (see DSP); false = the decoded samples go to the encoder untouched
+};
+
+/* v3.91 · the light speech chain (all numbers in ONE place; nothing is tuned per recording) */
+export const DSP = {
+  highpass: { frequency: 100, Q: 0.7 },                                   // rumble, wind, handling noise below the voice
+  presence: { frequency: 2800, Q: 1, gain: 3 },                           // +3 dB where consonants live
+  compressor: { threshold: -24, knee: 18, ratio: 3, attack: 0.005, release: 0.15 },   // a far-away voice and a near one end up at a similar level
+  windowSecs: 20,                                                         // rendered in windows: memory stays small whatever the length of the recording
+  prerollSecs: 0.4,                                                       // the end of the previous window is rendered first and dropped, so the filters and the compressor are already settled at the join
+  minSecs: 0.1,                                                           // a window shorter than this goes through raw (an OfflineAudioContext of a few samples is refused by some browsers)
+  maxFails: 2,                                                            // after this many failed windows the rest of the recording is not tried again (it would only repeat the memory error)
 };
 
 const ext = (n) => ((n || "").split(".").pop() || "").toLowerCase();
@@ -562,6 +577,75 @@ const monoOfAudioData = (ad) => {                                         // a W
   return mono;
 };
 
+/* ── v3.91 · local speech clean-up ── */
+const defaultOffline = () => (typeof window !== "undefined" && (window.OfflineAudioContext || window.webkitOfflineAudioContext)) || globalThis.OfflineAudioContext || null;
+
+/* mono 16 kHz floats → the same length, cleaned; null = "use the raw samples" (no OfflineAudioContext, any error, a wrong length, a NaN). Never throws. */
+export async function cleanSpeech(mono, { Offline = defaultOffline(), rate = RATE } = {}) {
+  if (!Offline || !mono || !mono.length) return null;
+  try {
+    const ctx = new Offline(1, mono.length, rate);
+    const buf = ctx.createBuffer(1, mono.length, rate);
+    if (typeof buf.copyToChannel === "function") buf.copyToChannel(mono, 0); else buf.getChannelData(0).set(mono);
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = DSP.highpass.frequency; hp.Q.value = DSP.highpass.Q;
+    const pk = ctx.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = DSP.presence.frequency; pk.Q.value = DSP.presence.Q; pk.gain.value = DSP.presence.gain;
+    const dc = ctx.createDynamicsCompressor();
+    for (const k of ["threshold", "knee", "ratio", "attack", "release"]) dc[k].value = DSP.compressor[k];
+    src.connect(hp); hp.connect(pk); pk.connect(dc); dc.connect(ctx.destination);
+    src.start(0);
+    const out = await new Promise((res, rej) => {                           // the promise form (modern) and the oncomplete form (older Safari)
+      ctx.oncomplete = (e) => res(e && e.renderedBuffer);
+      try { const p = ctx.startRendering(); if (p && typeof p.then === "function") p.then(res, rej); } catch (e) { rej(e); }
+    });
+    const ch = out && typeof out.getChannelData === "function" ? out.getChannelData(0) : null;
+    if (!ch || ch.length !== mono.length) return null;
+    const res = new Float32Array(ch.length);
+    for (let i = 0; i < ch.length; i++) { const v = ch[i]; if (!Number.isFinite(v)) return null; res[i] = v > 1 ? 1 : v < -1 ? -1 : v; }   // +3 dB and make-up gain can pass full scale: clip softly here, not in the encoder
+    return res;
+  } catch (e) { return null; }
+}
+
+/* a stream of mono blocks → cleaned windows → `sink`.  push() / flush() are awaited by the decoders, so back-pressure is kept.
+   The window is rendered together with the tail of the previous one (run-in) and that tail is dropped from the output: the length of the recording never changes. */
+export function createSpeechCleaner(sink, { clean = cleanSpeech, windowSecs = DSP.windowSecs, prerollSecs = DSP.prerollSecs, minSecs = DSP.minSecs, maxFails = DSP.maxFails, rate = RATE } = {}) {
+  const win = Math.max(1, Math.round(windowSecs * rate)), pre = Math.max(0, Math.round(prerollSecs * rate)), minLen = Math.round(minSecs * rate);
+  let parts = [], len = 0, tail = new Float32Array(0), fails = 0, off = false;
+  const stats = { windows: 0, cleaned: 0, raw: 0, off: false };
+  const run = async (w) => {
+    if (!w.length) return;
+    stats.windows++;
+    if (off || w.length < minLen) { stats.raw += w.length; await sink(w); return; }
+    const lead = tail.length, input = lead ? new Float32Array(lead + w.length) : w;
+    if (lead) { input.set(tail, 0); input.set(w, lead); }
+    let out = null;
+    try { out = await clean(input); } catch (e) { out = null; }
+    tail = w.slice(Math.max(0, w.length - pre));
+    if (out && out.length === input.length) { stats.cleaned += w.length; await sink(lead ? out.subarray(lead) : out); return; }
+    fails++; stats.raw += w.length;                                         // the raw window goes on: a clean-up is a bonus, never a loss
+    if (fails >= maxFails) { off = true; stats.off = true; }
+    await sink(w);
+  };
+  const drain = async (all, final) => {
+    let o = 0;
+    while (all.length - o >= win) { await run(all.subarray(o, o + win)); o += win; }
+    if (final) { await run(all.subarray(o)); return null; }
+    return o < all.length ? all.slice(o) : null;
+  };
+  const gather = () => { const all = new Float32Array(len); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; } parts = []; len = 0; return all; };
+  return {
+    stats,
+    async push(mono) {
+      if (!mono || !mono.length) return;
+      parts.push(mono.slice()); len += mono.length;                         // a copy: a decoder may reuse its buffer after push()
+      if (len < win) return;
+      const rest = await drain(gather(), false);
+      if (rest) { parts.push(rest); len = rest.length; }
+    },
+    async flush() { if (len) await drain(gather(), true); },
+  };
+}
+
 /* WebCodecs: chunks → AudioDecoder → mono 16 kHz blocks → the encoder.  Bounded: the decoder queue and the list of decoded-but-not-yet-encoded blocks are both capped. */
 async function runWebCodecs(d, src, feed) {
   const cfg = { codec: src.codec, sampleRate: src.sampleRate, numberOfChannels: src.channels, ...(src.description ? { description: src.description } : {}) };
@@ -713,7 +797,7 @@ export function chunkPacked(done, { plan = planChunks } = {}) {
 
 /* the recording → { blob, before, after, secs, via } as 16 kHz mono Ogg Opus; null = "send the original" (never throws, except for the student's own cancel) */
 export async function packAudio(file, { signal, onStatus = () => {}, onProgress = () => {}, onReport = () => {}, deps = {}, chunks = true } = {}) {
-  const d = { Enc: globalThis.AudioEncoder, Data: globalThis.AudioData, Dec: globalThis.AudioDecoder, Chunk: globalThis.EncodedAudioChunk, ctx: defaultCtx, ...deps };
+  const d = { Enc: globalThis.AudioEncoder, Data: globalThis.AudioData, Dec: globalThis.AudioDecoder, Chunk: globalThis.EncodedAudioChunk, ctx: defaultCtx, offline: defaultOffline, ...deps };
   const t0 = Date.now();
   /* a null result is never silent: `onReport({ ok:false, reason, before, tried })` says why the original goes up (the app writes it to the debug log) */
   const skip = (reason, extra = {}) => { try { onReport({ ok: false, reason, before: file && file.size, ms: Date.now() - t0, ...extra }); } catch (e) { /* ignore */ } return null; };
@@ -756,13 +840,15 @@ export async function packAudio(file, { signal, onStatus = () => {}, onProgress 
     else if (kind === "webm") { wc("webm", () => openWebm(rd, signal)); pieces("webm"); }
     else pieces("other");
 
-    const trail = []; let done = null, lastPct = -1;
+    const trail = []; let done = null, lastPct = -1, dsp = null;
     for (const way of ways) {
       if (signal && signal.aborted) throw abortError();
       const sess = createSession(d, use, signal);
       lastPct = -1;
+      const Offline = PACK.clean && d.clean !== false ? d.offline() : null;                    // v3.91: no OfflineAudioContext (or switched off) → the samples go to the encoder as decoded
+      const cleaner = Offline ? createSpeechCleaner((m) => sess.push(m), { clean: (m) => cleanSpeech(m, { Offline }) }) : null;
       const feed = {
-        signal, size: file.size, push: (m) => sess.push(m),
+        signal, size: file.size, push: (m) => (cleaner ? cleaner.push(m) : sess.push(m)),
         progress: (frac) => {
           const f = Math.min(0.99, Math.max(0, Number.isFinite(frac) ? frac : 0)), pct = Math.floor(f * 100);
           if (pct === lastPct) return;
@@ -772,9 +858,11 @@ export async function packAudio(file, { signal, onStatus = () => {}, onProgress 
       try {
         feed.progress(0);
         await way.run(feed);
+        if (cleaner) await cleaner.flush();
         if (!sess.samples) throw fail("no-audio-decoded");
         const out = await sess.finish();
         done = { ...out, via: way.name };
+        dsp = cleaner ? { ...cleaner.stats } : null;
         break;
       } catch (e) {
         if (e && e.name === "AbortError") throw e;
@@ -789,9 +877,9 @@ export async function packAudio(file, { signal, onStatus = () => {}, onProgress 
 
     const blob = oggOpusFile(done.packets, { head: done.head, inputSamples: done.samples });
     if (blob.size >= file.size * PACK.minGain) return skip("not-smaller-than-original", { after: blob.size, kind, via: done.via });      // the original was already more compact than 20 kbps Opus
-    const res = { blob, before: file.size, after: blob.size, secs: Math.round(done.samples / RATE), via: done.via };
+    const res = { blob, before: file.size, after: blob.size, secs: Math.round(done.samples / RATE), via: done.via, ...(dsp ? { dsp } : {}) };
     if (chunks) { try { const ch = chunkPacked(done); if (ch.length) res.chunks = ch; } catch (e) { /* a cutting problem: the whole packed file goes as one request */ } }
-    try { onReport({ ok: true, before: res.before, after: res.after, secs: res.secs, bitrate: PACK.bitrate, via: res.via, kind, ...(res.chunks ? { chunks: res.chunks.length, overlapped: res.chunks.filter((c) => c.overlapBefore > 0).length } : {}), ...(trail.length ? { tried: trail.map((t) => `${t.via}:${t.reason}`) } : {}), ms: Date.now() - t0 }); } catch (e) { /* ignore */ }
+    try { onReport({ ok: true, before: res.before, after: res.after, secs: res.secs, bitrate: PACK.bitrate, via: res.via, kind, ...(dsp ? { dsp } : {}), ...(res.chunks ? { chunks: res.chunks.length, overlapped: res.chunks.filter((c) => c.overlapBefore > 0).length } : {}), ...(trail.length ? { tried: trail.map((t) => `${t.via}:${t.reason}`) } : {}), ms: Date.now() - t0 }); } catch (e) { /* ignore */ }
     return res;
   } catch (e) {
     if (e && e.name === "AbortError") throw e;

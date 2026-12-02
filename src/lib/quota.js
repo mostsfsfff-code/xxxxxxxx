@@ -295,12 +295,18 @@ export function isScarce(apiKey, models) {
   return known && sum <= SCARCE_AT;
 }
 
-const UTILITY = /^(words|audio)/;
+const UTILITY = /^words/;                // the speech-to-text job ("audio") is NOT a utility job: its order is fixed by models.js → audioModelOrder (3.1 Flash-Lite first, Flash / Pro only as fail-over) and is never reshuffled here
 /* the caller's model order, adjusted for the quota budget: utility jobs (the word list) prefer Flash-Lite when Flash is scarce. Everything else is untouched. */
 export function orderForTask(apiKey, task, models) {
   if (!UTILITY.test(String(task || "")) || !isScarce(apiKey, models)) return models;
   const lite = models.filter((n) => /lite/.test(n)), rest = models.filter((n) => !/lite/.test(n));
   return lite.length ? [...lite, ...rest] : models;
+}
+
+/* v3.91 · the models the ONE text request of the phonetic-correction stage (audioger.js) may use: the standard Flash models only (never Lite — its text is what is being
+   corrected — and never Pro), minus every one whose daily quota is finished today. [] = the stage is skipped silently and the Lite transcript is delivered as it is. */
+export function gerModels(apiKey, models) {
+  return [...new Set(models || [])].filter((n) => !/lite|pro/.test(n) && !finishedToday(apiKey, n));
 }
 
 /* one honest sentence about what finished today (nothing when everything is fine) */

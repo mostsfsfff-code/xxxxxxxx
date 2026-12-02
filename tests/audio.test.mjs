@@ -43,7 +43,7 @@ const mk = (over = {}) => {
   const calls = { run: [], upload: [], wav: 0 };
   const cache = memCache();
   const deps = {
-    cache, lists: LISTS, uploads: true,
+    cache, lists: LISTS, uploads: true, ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }),                    // v3.91: the correction stage has its own tests (v391-audio-engine.test.mjs); here no request leaves
     run: async (args) => { calls.run.push(args); return { text: TRANSCRIPT, model: "gemini-3.6-flash" }; },
     upload: async (a) => { calls.upload.push(a); return { fileUri: "https://g/files/abc", mimeType: a.mimeType }; },
     toWav: async () => { calls.wav++; return new Blob([bytes(2048, 3)], { type: "audio/wav" }); },
@@ -75,8 +75,8 @@ test("ONE request: the recording untouched + a one-line instruction, no thinking
   assert.equal(a.task, "audio");
   assert.equal(a.noHedge, true, "a second model racing the first would pay for the same audio twice");
   assert.deepEqual(a.spec, { levels: ["medium"], budget: 1024 }, "v3.84.2: never below medium");
-  assert.equal(a.models[0], "gemini-3.6-flash", "the strong Flash model first (every later answer stands on this text)");
-  assert.ok(a.models.indexOf("gemini-3.5-flash-lite") > 0, "Flash-Lite only as a fallback");
+  assert.equal(a.models[0], "gemini-3.6-flash", "no gemini-3.1-flash-lite in this key's list: Flash is the best of what exists");
+  assert.equal(a.models.at(-1), "gemini-3.5-flash-lite", "v3.91: any other Lite model is the LAST resort (it loses accuracy on audio)");
   assert.equal(a.parts.length, 2);
   assert.equal(a.parts[0].inlineData.mimeType, "audio/mp3");
   assert.equal(Buffer.from(a.parts[0].inlineData.data, "base64").length, 5000, "the file is sent as it is (no re-encoding, no cutting, no speed-up)");

@@ -15,6 +15,7 @@ import { provenanceOf } from "../lib/provenance.js";
 import { INTENTS, SURE, localIntent, aiIntent, textOfItems } from "../lib/intent.js";
 import IntentPicker from "../components/IntentPicker.jsx";
 import ChatPanel from "../components/ChatPanel.jsx";
+import CardsFab from "../components/CardsFab.jsx";
 import SourceBox from "../components/SourceBox.jsx";
 import { warmConnection } from "../lib/gemini.js";
 import { store } from "../lib/storage.js";
@@ -752,6 +753,10 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
           </div>
         )}
       </div>
+
+      {isLesson && !running && String((result && result.explanation) || "").trim().length >= 300 && (
+        <CardsFab text={result.explanation} title={title} apiKey={apiKey} onNeedKey={onNeedKey} />      /* v3.93: the round «حوّل المحاضرة لفلاش كاردز» button (opposite corner to the chat button) */
+      )}
 
       {canChat && (
         <>

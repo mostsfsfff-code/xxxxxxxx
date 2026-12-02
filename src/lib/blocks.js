@@ -5,6 +5,7 @@
    · every numbered / bullet item is normalised: any line break inside it becomes ONE space, runs of spaces collapse, and a bracket that was opened and never closed is closed */
 import { fixText } from "./text.js";
 import { hasArabic } from "./parse.js";
+import { liftVisuals } from "./visual.js";
 
 const CLOSER = { "(": ")", "[": "]", "{": "}", "«": "»", "（": "）" };
 const CLOSERS = new Set(Object.values(CLOSER));
@@ -69,7 +70,9 @@ export function quoteText(line) {
 export function parseBlocks(text) {
   const out = [];
   let gap = false;
-  fixText(text || "").split("\n").flatMap((raw) => splitInlineSteps(raw.trim())).forEach((raw) => {
+  /* v3.92 · a well-formed pipe table / «MAP:» list becomes ONE visual block (lib/visual.js) before the line-by-line pass; everything else is read exactly as before */
+  liftVisuals(fixText(text || "").split("\n")).flatMap((raw) => (typeof raw === "string" ? splitInlineSteps(raw.trim()) : [raw])).forEach((raw) => {
+    if (typeof raw === "object") { out.push(raw); gap = false; return; }
     const l = raw.trim();
     if (!l || ORPHAN_LINE.test(l)) { if (!l) gap = true; return; }
     const afterGap = gap; gap = false;

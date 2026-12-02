@@ -21,9 +21,20 @@ export const creep = (elapsedMs, tauMs = 20000) => Math.min(0.999, 1 - Math.exp(
 const mb = (n) => { const v = n / 1048576; return (v > 0 && v < 0.1 ? v.toFixed(2) : v.toFixed(1)); };
 /* the sentence the student reads once the compression is done; it stays visible (as `note`) for the rest of the job */
 export const packedMessage = (before, after) => `تم ضغط الصوت من ${mb(before)} ميجا إلى ${mb(after)} ميجا`;
-/* «ضغط 12ث · تفريغ 95ث · إعادات 1» — the real time of each stage, shown when the job is ready and written to the debug log */
+/* the real time of each stage, shown when the job is ready and written to the debug log.
+   v3.91: «ضغط 12ث · تفريغ Lite 95ث · تصحيح طبي 6ث (14 مصطلح)» — `lite` says which family heard the lecture (Lite, or Flash after a fail-over), `ger` is the time of the one text correction
+   request (null / absent = the stage was skipped: it is not mentioned) and `gerN` how many terms it restored; «إعادات N» only when a piece really moved to another model.
+   Called with the old three numbers only (no `lite`, no `ger`) it prints the old line, unchanged. */
 const secsText = (ms) => { const s = Math.max(0, ms) / 1000; return s < 10 ? s.toFixed(1) : String(Math.round(s)); };
-export const timingLine = ({ pack = 0, transcribe = 0, retries = 0 } = {}) => `ضغط ${secsText(pack)}ث · تفريغ ${secsText(transcribe)}ث · إعادات ${retries | 0}`;
+export const timingLine = ({ pack = 0, transcribe = 0, retries = 0, lite, ger, gerN = 0 } = {}) => {
+  if (lite === undefined && ger === undefined) return `ضغط ${secsText(pack)}ث · تفريغ ${secsText(transcribe)}ث · إعادات ${retries | 0}`;
+  return [
+    `ضغط ${secsText(pack)}ث`,
+    `تفريغ ${lite === false ? "Flash" : "Lite"} ${secsText(transcribe)}ث`,
+    typeof ger === "number" ? `تصحيح طبي ${secsText(ger)}ث (${gerN | 0} مصطلح)` : "",
+    (retries | 0) > 0 ? `إعادات ${retries | 0}` : "",
+  ].filter(Boolean).join(" · ");
+};
 const clamp01 = (x) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
 
 export function createAudioProgress({ packing = true, emit = () => {}, now = () => Date.now() } = {}) {

@@ -89,7 +89,7 @@ function env({ n = 5, overlap = [0, 2, 0, 0], text = (i) => `${W[i]} الأول 
       return { text: text(a.__i ?? i) };
     },
     cache: { get: async (k) => st.cache.get(k) || null, set: async (k, v) => { st.cache.set(k, v); } },
-    staggerMs: 0, keyCount: 0, lists: () => ({ fast: ["gemini-3.5-flash-lite", "gemini-3.6-flash"], pro: ["gemini-3.8-pro"] }), recall: () => null, remember() {}, forget() {}, log() {}, uploads: true,
+    ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }), staggerMs: 0, keyCount: 0, lists: () => ({ fast: ["gemini-3.5-flash-lite", "gemini-3.6-flash"], pro: ["gemini-3.8-pro"] }), recall: () => null, remember() {}, forget() {}, log() {}, uploads: true,
   };
   return { st, deps };
 }
@@ -160,7 +160,7 @@ test("the job: pieces are launched staggered, every request waits at most 45 s f
   assert.ok(st.firstMs.length === 5 && st.firstMs.every((x) => x === 45000));
   for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 15, `launch ${i}`);
   assert.ok(r.timing && r.timing.retries === 0 && r.timing.transcribe >= 0);
-  const line = statuses.at(-1); assert.match(line, /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ [\d.]+ث · إعادات 0$/);
+  const line = statuses.at(-1); assert.match(line, /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ (?:Lite|Flash) [\d.]+ث$/, "v3.91: the model family is named, «إعادات» only when something really moved");
   const tl = logs.find(([t]) => t === "audio-timing"); assert.ok(tl && "packMs" in tl[1] && "transcribeMs" in tl[1] && tl[1].retries === 0);
   assert.equal(logs.filter(([t]) => t === "audio-chunk-time").length, 5, "the real time of every piece");
   assert.ok(logs.find(([t]) => t === "audio-chunk-time")[1].ms >= 0);

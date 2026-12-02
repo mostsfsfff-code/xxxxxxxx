@@ -136,6 +136,8 @@ const HEADINGS = {
     options: "## 🔍 كل اختيار لوحده",
     answer: "## ✅ الإجابة الصح",
     vary: "## 🔁 لو السؤال اتغيّر",
+    compare: "## 📊 مقارنة سريعة",
+    map: "## 🗺️ خريطة المفهوم",
     memo: "## 🗣️ English عشان تحفظه",
   },
   en: {
@@ -146,6 +148,8 @@ const HEADINGS = {
     options: "## 🔍 Every option",
     answer: "## ✅ The correct answer",
     vary: "## 🔁 If the question changed",
+    compare: "## 📊 Quick comparison",
+    map: "## 🗺️ Concept map",
     memo: "## 🗣️ English to memorize",
   },
 };
@@ -198,6 +202,10 @@ const LAYOUT = `The text is displayed by a custom renderer, so follow this layou
 - Wrap every English term, option letter and the final answer in **double asterisks**.
 - NEVER use LaTeX or math markup: no $ signs, no ^ or _ for powers, no backslash commands. Write chemical and medical symbols as plain text or Unicode: K⁺, Na⁺, Ca²⁺, HCO₃⁻, O₂, CO₂, ↑, ↓, →, ≥, ≤. No backticks either.
 - No tables, no HTML.`;
+
+/* v3.92 · the ONE optional visual of «التفصيص» (a table or a map). The bar leans a little towards writing it when a real comparison / classification exists; the app drops anything smaller than the
+   code-side gate (lib/visual.js). It replaces prose, so it costs no more output than the lines it condenses. */
+export const VISUAL_RULE = `EMPTY unless the item really compares or classifies. Then ONE of: (a) a Markdown table (header + 2 to 6 rows, at most 4 columns, cells at most 6 words, first column = what is compared) for 2 or more options, drugs, diseases or findings compared on 2 or more attributes; (b) "MAP: Topic" then "- branch" lines with optional "  - leaf" lines (3 to 6 branches, at most 4 leaves) for a classification, causes, stages or categories. When a clear comparison or classification exists, write it rather than leave it empty; for a plain one-fact question leave it empty. It replaces prose: never repeat it in the other parts.`;
 
 /* the part that changes with the student's chips / notes goes LAST, so the long static head stays cacheable */
 function styleTail(chipIds, extra, profile) {
@@ -901,7 +909,7 @@ ${TEACH}
 ${QUALITY}
 ${calc}
 
-${LAYOUT.replace(/- Heading: a line that starts with "## "\.\n/, "- Never write a heading: the app adds the headings.\n")}
+${LAYOUT.replace(/- Heading: a line that starts with "## "\.\n/, "- Never write a heading: the app adds the headings.\n").replace("- No tables, no HTML.", "- No HTML. A table or a map only inside the visual part.")}
 
 DEPTH FOR THIS ITEM: ${D.label}. About ${words} words in total over the teaching parts, never more, never padded. It is a lesson in short bullets, NOT an essay: no introduction, no conclusion, no paragraph longer than two lines, one idea per bullet, never repeat the answer in several parts.
 
@@ -923,6 +931,7 @@ CONTENT AND LENGTH RULES, part by part:
 - steps: ${D.steps}
 - options: ${D.options} Format: **A) option text in English** — the reason in Arabic. Write NO check or cross symbol anywhere in this part: the app marks the options itself. EVERY option; judge each option of a select-all separately. Omit when the item has no options.
 - vary: ${D.vary}
+- visual: ${VISUAL_RULE}
 - memo: leave it EMPTY unless the item itself asks the student to recall a LIST, a SEQUENCE or a set of CRITERIA (steps of a procedure, signs of a syndrome, a classification) AND a standard, widely published mnemonic exists for it (like MONA, SBAR, RACE, FAST, ABCDE, SAMPLE). Then write that ONE mnemonic with a one-line Arabic meaning. NEVER invent an acronym or a made-up abbreviation of your own (an acronym built from the drug names or terms of this one question is an invention: do not write it). A "which drug / which action first / what is the cause" item is NOT a list: memo stays empty. Never restate the answer here.
 - tricks: ${D.tricks} Each bullet "**Trap name:** the Arabic explanation": the trap name is 2 to 5 words, written in English, with no language label of any kind in it and no word «English» between brackets. ONE memory section per reply: do NOT add a memory-tip line to the tricks (the memo part is the only place for a memory aid).
 - type: one of MCQ, SATA, open case, safety, pharmacology, calculation, source-only.

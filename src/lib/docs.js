@@ -213,7 +213,7 @@ export async function readItem(file, opts = {}) {
   /* v3.41 · a recording is heard ONCE and becomes a plain text item: every later request (analysis, chat, exam) carries text, never the audio (lib/audio.js) */
   if (isAudio(file)) {
     const { transcribeAudio } = await import("./audio.js");
-    const r = await transcribeAudio(file, { apiKey: opts.apiKey, signal: opts.signal, onStatus: opts.onStatus, onProgress: opts.onProgress });
+    const r = await transcribeAudio(file, { apiKey: opts.apiKey, signal: opts.signal, onStatus: opts.onStatus, onProgress: opts.onProgress, context: { title: file.name || "", items: opts.contextItems || [] } });      // v3.91: the files open next to the recording give the expected English terms (audioterms.js, regex only)
     const t = clean(r.text);
     const it = { id, t: "text", name: file.name || "تسجيل صوتي", size: file.size, label: "AUDIO", text: t.slice(0, MAX_TEXT), truncated: t.length > MAX_TEXT, audio: true };
     return { ...it, prov: provenanceOf(it) };
@@ -246,7 +246,7 @@ export async function readFiles(files, current = [], opts = {}) {
   for (const f of [...files]) {
     if (items.length >= MAX_ITEMS) { errors.push(`الحد الأقصى ${MAX_ITEMS} ملفات في المرة.`); break; }
     if (opts.signal && opts.signal.aborted) break;
-    try { items.push(await readItem(f, opts)); }
+    try { items.push(await readItem(f, { ...opts, contextItems: items })); }
     catch (e) { if (e && e.name === "AbortError") break; errors.push(`${f.name || "ملف"}: ${e.message}`); }     // v3.84.8: the student's cancel is not an error message
   }
   const over = totalBytes(items) > MAX_TOTAL;

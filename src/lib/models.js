@@ -8,6 +8,7 @@ export const MODELS = Object.freeze({
   fallback: "gemini-3.1-flash-lite",      // instant fail-over (another model = another quota)
   escalation: "gemini-3.6-flash",         // «أقوى تحليل» + the one escalation after a failed deterministic check
   escalationAlt: "gemini-3.8-flash",      // same role
+  audio: "gemini-3.1-flash-lite",         // v3.91 · the speech-to-text job starts here (the Lite model that keeps the English medical terms best); see audioModelOrder
 });
 
 /* names that must never be requested: a moving alias, a retired model, a model that is switched off or redirected */
@@ -15,8 +16,16 @@ const BANNED = [/latest/i, /^gemini-3\.5-flash$/i, /^gemini-2\.0-flash-lite/i];
 export const isBannedModel = (m) => BANNED.some((re) => re.test(String(m || "")));
 /* `gemini-3.5-transcribe` (Google's speech-to-text model) is OPTIONAL: off by default, see transcribe-model.js.
    v3.89: the audio job no longer forces temperature 0 — Gemini 3 keeps Google's default like every other task. */
+/* v3.91 · the order for the speech-to-text job (ONE Lite request per lecture, the medical correction is a separate text step: audioger.js):
+     1. MODELS.audio (gemini-3.1-flash-lite) — first, before ANY other Lite model: the newer Lite model loses accuracy on mixed Arabic / medical English audio;
+     2. the standard Flash models, then Pro — only the fail-over for a 429 / 503 or a loop the first model could not get out of;
+     3. every other Flash-Lite model LAST.
+   The order inside a rank is kept. (`lists.fast` holds the Lite models and `lists.pro` the Flash and Pro ones, so the plain concatenation of the two lists is not an order.) */
+const isAudioFirst = (m) => m === MODELS.audio || String(m || "").startsWith(MODELS.audio + "-");
+const AUDIO_RANK = (m) => (isAudioFirst(m) ? 0 : /lite/.test(m) ? 3 : /pro/.test(m) ? 2 : 1);
+export const audioModelOrder = (models) => [...new Set(models || [])].map((m, i) => ({ m, i })).sort((a, b) => AUDIO_RANK(a.m) - AUDIO_RANK(b.m) || a.i - b.i).map((x) => x.m);
 export const TRANSCRIBE_MODEL = "gemini-3.5-transcribe";
-export const ALLOWED_MODELS = Object.freeze([MODELS.primary, MODELS.fallback, MODELS.escalation, MODELS.escalationAlt]);
+export const ALLOWED_MODELS = Object.freeze([...new Set([MODELS.primary, MODELS.fallback, MODELS.escalation, MODELS.escalationAlt, MODELS.audio])]);
 
 export function assertModel(m) {
   if (isBannedModel(m)) throw Object.assign(new Error(`model "${m}" is not allowed (no -latest alias, no retired model)`), { fatal: true, banned: true });

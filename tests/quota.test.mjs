@@ -151,7 +151,7 @@ test("isScarce / orderForTask: when the Flash models are nearly spent the word l
   assert.equal(Q.remaining(KEY, "gemini-3.6-flash"), 2);
   assert.equal(Q.isScarce(KEY, models), true);
   assert.deepEqual(Q.orderForTask(KEY, "words", models), ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.6-flash"]);
-  for (const task of ["ocr", "solve:balanced", "lessonA:balanced", "lesson:chat", "exam:part"]) assert.deepEqual(Q.orderForTask(KEY, task, models), models, task);
+  for (const task of ["audio", "ocr", "solve:balanced", "lessonA:balanced", "lesson:chat", "exam:part"]) assert.deepEqual(Q.orderForTask(KEY, task, models), models, task);
   assert.deepEqual(Q.orderForTask(KEY, "words", ["gemini-3.8-flash"]), ["gemini-3.8-flash"], "no Lite model to move to: unchanged");
 });
 

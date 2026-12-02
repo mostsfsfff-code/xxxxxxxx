@@ -32,6 +32,7 @@ function TranscriptView({ item, onEdit }) {
             {edit && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEdit(false)}>إلغاء</button>}
           </div>
           {item.truncated && <p className="doc-hint">التفريغ طويل واتقطع عند أول 150 ألف حرف.</p>}
+          {item.incomplete && <p className="doc-hint">تنبيه: التفريغ ناقص، جزء من التسجيل وقف قبل آخره. امسحه وارفع التسجيل تاني.</p>}
         </div>
       )}
     </div>

@@ -1,6 +1,6 @@
 /* v3.94 · offline before / after for the medical correction stage.  Run:  npm run audio:bench
    What it measures (no network, no key): the size of the request the stage sends, the local correction time, and the accuracy of the sound match on a fixed set of Arabic spellings.
-   What it CANNOT measure: Google's latency, the real tokens Google bills, the accuracy of the Lite / Flash models, or the old engine's accuracy (that needs the API: scripts/audio-ab.mjs). */
+   What it CANNOT measure: Google's latency, the real tokens Google bills, the accuracy of the Lite / Flash models, or the old engine's accuracy (that needs the API: npm run asr:eval). */
 import * as P from "../src/lib/audiophon.js";
 import * as D from "../src/lib/audiodict.js";
 import * as G from "../src/lib/audioger.js";

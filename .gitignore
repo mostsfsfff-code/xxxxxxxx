@@ -6,3 +6,10 @@ android
 # AI gateway (local wrangler dev): secrets and state
 .dev.vars
 .wrangler/
+
+# ASR benchmark data and results
+benchmarks/asr/audio/
+benchmarks/asr/ref/
+benchmarks/asr/context/
+benchmarks/asr/manifest.json
+asr-results/

@@ -1,0 +1,15 @@
+{
+  "lectures": [
+    {
+      "id": "gi-anatomy-01",
+      "kind": "real",
+      "reviewedBy": "اسم من راجع النص على الصوت",
+      "title": "GI anatomy",
+      "audio": "audio/gi-anatomy-01.mp3",
+      "reference": "ref/gi-anatomy-01.txt",
+      "sampleReference": "ref/gi-anatomy-01.first180s.txt",
+      "terms": "ref/gi-anatomy-01.terms.txt",
+      "context": ["context/gi-anatomy-01.slides.txt"]
+    }
+  ]
+}

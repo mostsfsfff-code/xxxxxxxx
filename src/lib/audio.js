@@ -39,10 +39,10 @@ import { debugLog } from "./debuglog.js";
 import { CHUNK, parallelFor, mapPool, linkedController, stitchChunks } from "./audiochunks.js";
 import { keysOf } from "./keyring.js";
 import { cutLoops, createLoopDetector } from "./audioloop.js";
-import { createGlossary, glossaryNote, latinDensity, contextTerms, termsNote } from "./audioterms.js";
+import { createGlossary, glossaryNote, latinDensity, contextTerms, termsNote, vocabularyTerms } from "./audioterms.js";
 import { gerCorrect } from "./audioger.js";
 import { audioModelOrder } from "./models.js";
-import { transcribeViaModel, getTranscribeModel, transcribeModelOff, vocabularyFor } from "./transcribe-model.js";
+import { transcribeViaModel, getTranscribeModel, transcribeModelOff, vocabularyFor, VOCAB_MAX, AUDIO_LANGS } from "./transcribe-model.js";
 
 export const MAX_AUDIO = 150 * 1024 * 1024;       // bytes of the recording itself (≈ 2.5 h at 128 kbps; Google's own limit is 9.5 h)
 const INLINE_MAX = 12 * 1024 * 1024;              // bigger than this can only travel through the Files API (a request body is limited to ~20 MB)
@@ -193,7 +193,10 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
 
   /* v3.91 · the expected words: the recording's own name + the files open next to it (regex over text that is already in memory: no request, no token) */
   let terms = [];
-  try { terms = Array.isArray(termsIn) ? termsIn.slice(0, 50) : contextTerms({ title: (context && context.title) || file.name || "", items: (context && context.items) || [] }); } catch (e) { terms = []; }
+  const termSrc = { title: (context && context.title) || file.name || "", items: (context && context.items) || [] };
+  try { terms = Array.isArray(termsIn) ? termsIn.slice(0, 50) : contextTerms(termSrc); } catch (e) { terms = []; }
+  let vocabMemo = null;                                    // built only when the optional speech model is on (up to 100 terms)
+  const vocabTerms = () => { if (!vocabMemo) { try { vocabMemo = Array.isArray(termsIn) ? termsIn.slice(0, VOCAB_MAX) : vocabularyTerms(termSrc, { max: VOCAB_MAX }); } catch (e) { vocabMemo = []; } } return vocabMemo; };
   const hint = termsNote(terms);
 
   const willPack = !!deps.pack || (typeof globalThis.AudioEncoder !== "undefined" && file.size >= PACK.minBytes && file.size <= PACK.maxBytes);
@@ -238,7 +241,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
        • the first attempt carries the whole ordered list exactly as before, so the engine's own fail-over inside one request is unchanged;
        • if every attempt looped, the best text found (cut at the start of the loop) is kept rather than losing the piece; if they failed for another reason the error is thrown;
        • optional (transcribe-model.js): gemini-3.5-transcribe first, then everything above as the fallback. */
-  const stats = { retries: 0, used: new Set() };                                     // v3.89: every move to another model (a loop, a 503, a timeout) is counted and shown
+  const stats = { retries: 0, used: new Set(), incomplete: 0 };                                     // v3.89: every move to another model (a loop, a 503, a timeout) is counted and shown
   const runGuarded = async ({ parts: rawParts, secs: pieceSecs, sig, onChars = () => {}, tag = "", meta = {} }) => {
     const gone = () => { if (sig && sig.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
     const expected = Math.round(pieceSecs * 14);
@@ -249,7 +252,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     const tm = d.tmodel === undefined ? getTranscribeModel() : d.tmodel;
     if (tm) {
       try {
-        const text = await d.viaModel({ apiKey, model: tm, parts, signal: sig, vocabulary: vocabularyFor(terms) });
+        const text = await d.viaModel({ apiKey, model: tm, parts, signal: sig, vocabulary: vocabularyFor(vocabTerms()), languageCodes: AUDIO_LANGS });
         if (text && !createLoopDetector().check(text, true)) { onChars(text.length); meta.model = tm; meta.attempts = 1; stats.used.add(tm); return text; }
         d.log("audio-tmodel", { fallback: "loop-or-empty", tag });
       } catch (e) {
@@ -259,11 +262,11 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       }
     }
     const tried = new Set();
-    let models = ordered, lastErr = null, kept = "", loopsOnly = true;
+    let models = ordered, lastErr = null, kept = "", loopsOnly = true, cutOff = "", cutModel = "";
     for (let attempt = 0; attempt < CHUNK.maxAttempts; attempt++) {
       gone();
       const actrl = linkedController(sig), det = createLoopDetector();
-      let loop = null, model = "", seen = "";
+      let loop = null, model = "", seen = "", unfinished = "";
       try {
         const r = await d.run({
           apiKey, task: "audio", models, system: AUDIO_SYSTEM, parts,
@@ -279,8 +282,11 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
         const text = r && typeof r === "object" ? r.text : r;
         if (r && typeof r === "object" && r.model) model = r.model;
         if (!loop) loop = det.check(String(text || ""), true);                                          // a non-streamed answer is checked once, whole
-        if (!loop) { meta.model = model || models[0]; meta.attempts = attempt + 1; stats.used.add(meta.model); return text; }
+        /* v3.95 · an answer that did not end with STOP (the output limit, a filter …) is missing the end of the audio: it is never accepted silently */
+        if (!loop && r && typeof r === "object" && r.finish && r.finish !== "STOP") unfinished = String(r.finish);
+        if (!loop && !unfinished) { meta.model = model || models[0]; meta.attempts = attempt + 1; stats.used.add(meta.model); return text; }
         seen = String(text || "");
+        if (unfinished) { loopsOnly = false; if (seen.length > cutOff.length) { cutOff = seen; cutModel = model || models[0]; } }
       } catch (e) {
         if (!loop) {
           if ((e && e.name === "AbortError") || (sig && sig.aborted)) throw e;
@@ -289,13 +295,15 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
         }
       }
       if (loop) { const cut = cutLoops(seen); if (cut.length > kept.length) kept = cut; }
-      d.log("audio-guard", { tag, attempt, model: model || models[0], why: loop ? `loop:${loop.period}x${loop.copies}` : String((lastErr && (lastErr.status || lastErr.message)) || "").slice(0, 60) });
+      d.log("audio-guard", { tag, attempt, model: model || models[0], why: unfinished ? `unfinished:${unfinished}` : loop ? `loop:${loop.period}x${loop.copies}` : String((lastErr && (lastErr.status || lastErr.message)) || "").slice(0, 60) });
       tried.add(model || models[0]);
       const next = nextStronger(ordered, tried);
       if (!next) break;
       stats.retries++;
       models = [next];
     }
+    /* every model that answered stopped early: the longest part is delivered, FLAGGED as incomplete (and not cached) */
+    if (cutOff && cutOff.length >= kept.length) { stats.incomplete++; meta.model = cutModel; meta.attempts = tried.size; stats.used.add(cutModel); return cutOff; }
     if (kept && (loopsOnly || !lastErr)) { meta.model = [...tried].pop(); meta.attempts = tried.size; return kept; }
     if (lastErr) throw lastErr;
     if (kept) return kept;
@@ -403,10 +411,11 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   const gerRan = !!(ger && !ger.skipped);
 
   const rec = { text, via: res.via, at: Date.now() };
-  await d.cache.set(fp, rec);                                                       // the corrected text is what is remembered: the same file never costs a token twice
+  const incomplete = stats.incomplete > 0;
+  if (!incomplete) await d.cache.set(fp, rec);                                      // the corrected text is what is remembered; a cut-off one is not, so adding the file again hears it again
   const usedModels = [...stats.used], lite = usedModels.length > 0 && usedModels.every((m) => tierOf(m) === "weak");
   const times = { pack: packed ? packMs : 0, transcribe: transcribeMs, retries: stats.retries, lite, ...(gerRan ? { ger: ger.ms, gerN: ger.n } : {}) };
   d.log("audio-timing", { ...times, via: res.via, packMs: times.pack, transcribeMs, models: usedModels, terms: terms.length, ...(ger ? { gerMs: ger.ms, gerTerms: ger.n, gerReplaced: ger.replaced || 0, gerModel: ger.model || null, ...(ger.skipped ? { gerSkipped: ger.skipped } : {}) } : {}) });
-  prog.ready(`الصوت جاهز ✓ · ${timingLine(times)}`);
-  return { text, cached: false, via: res.via, timing: times, ger: ger ? { ran: gerRan, n: ger.n || 0, ms: ger.ms || 0, skipped: ger.skipped || null } : null };
+  prog.ready(incomplete ? `التفريغ ناقص: ${stats.incomplete} جزء وقف قبل آخره` : `الصوت جاهز ✓ · ${timingLine(times)}`);
+  return { text, ...(incomplete ? { incomplete: true } : {}), cached: false, via: res.via, timing: times, ger: ger ? { ran: gerRan, n: ger.n || 0, ms: ger.ms || 0, skipped: ger.skipped || null } : null };
 }

@@ -12,6 +12,7 @@
      contextTerms({ title, items }) — the same, reading the app's items (text / pdf), without the transcripts of earlier recordings;
      termsNote(terms)           — one line for the request of every piece: expected words, to be written only where they are really heard. */
 
+import { BASE_DICT } from "./audiodict.js";
 import { isEasy } from "./parse.js";          // everyday English (A1–B1, with plural / -ed / -ing forms): the same local filter the word list uses
 
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’./%-]*/gu;
@@ -112,6 +113,31 @@ export function contextTerms({ title = "", items = [] } = {}, opts) {
     if (body) sources.push({ text: body, weight: 1 });
   }
   return extractTerms(sources, opts);
+}
+
+/* v3.95 · the custom vocabulary of the speech model: first the dictionary terms (single or multi-word, e.g. «Hepatic duct») that really appear in the student's title / files,
+   most frequent first; then the other telling terms of the same files.  Nothing in the files = nothing to send. */
+export function vocabularyTerms({ title = "", items = [] } = {}, { max = 100 } = {}) {
+  let all = stem(title);
+  for (const it of items || []) {
+    if (!it || it.audio || it.video) continue;
+    all += `\n${stem(it.name)}\n${String(typeof it.text === "string" ? it.text : it.ptext || "").slice(0, SCAN_ONE)}`;
+    if (all.length > SCAN_ALL) break;
+  }
+  const hay = ` ${all.slice(0, SCAN_ALL).toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
+  const found = [];
+  for (const e of BASE_DICT) {
+    const needle = ` ${e.en.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+    let n = 0; for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length - 1)) n++;
+    if (n) found.push({ t: e.en, n, words: e.words });
+  }
+  found.sort((a, b) => b.words - a.words || b.n - a.n);
+  const seen = new Set(), out = [];
+  for (const t of [...found.map((f) => f.t), ...contextTerms({ title, items }, { max })]) {
+    const k = t.toLowerCase();
+    if (!seen.has(k) && out.length < max) { seen.add(k); out.push(t); }
+  }
+  return out;
 }
 
 /* one line for the request of every piece (null = nothing to say) */

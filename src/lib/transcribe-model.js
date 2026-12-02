@@ -1,5 +1,5 @@
 /* ───────────── Optional: Google's speech-to-text model, gemini-3.5-transcribe (v3.88) ─────────────
-   OFF by default. Turn it on with setTranscribeModel(true) (or localStorage "clinix:audio:tmodel" = "1" / the model id).  It stays OFF until scripts/audio-ab.mjs, run on a real lecture, shows it
+   OFF by default. Turn it on with setTranscribeModel(true) (or localStorage "clinix:audio:tmodel" = "1" / the model id).  It stays OFF until `npm run asr:eval`, run on real lectures, shows it
    beating the current path on term accuracy, latency and cost (v3.94: it was never measured against the current engine; nothing in this repo proves it better).
 
    It is a plain `generateContent` request (one answer, not a stream) that carries ONLY the audio and `audioTranscriptionConfig: { mode: "VERBATIM", customVocabulary: [...] }`; that is all Google
@@ -12,7 +12,6 @@
    "this model cannot be used here" (400 / 403 / 404) switches the model off for the rest of the session so the next pieces do not pay a failed round trip. */
 import { API_BASE, hdrs, apiError, abortError, timeoutError } from "./gemini.js";
 import { TRANSCRIBE_MODEL, isBannedModel } from "./models.js";
-import { BASE_DICT } from "./audiodict.js";
 
 export const TRANSCRIBE_KEY = "clinix:audio:tmodel";
 let _off = false;
@@ -32,18 +31,21 @@ export function setTranscribeModel(on) {
   try { if (on) window.localStorage.setItem(TRANSCRIBE_KEY, typeof on === "string" ? on : "1"); else window.localStorage.removeItem(TRANSCRIBE_KEY); } catch (e) { /* ignore */ }
 }
 
-/* the bias list: the student's own terms first (≤ 50 from audioterms.js), then dictionary terms to fill up to `max`; distinct, 3+ letters, no everyday words (the dictionary has none) */
+/* the bias list (v3.95): ONLY terms the student's own files / title contain, best first, distinct, 3+ letters, at most `max`.
+   It is NOT padded from the built-in dictionary any more: a cardiology lecture used to receive ≈ 90 digestive terms that were never going to be said. */
 export const VOCAB_MAX = 100;
+export const AUDIO_LANGS = Object.freeze(["ar-EG", "en-US"]);     // language hint: Egyptian Arabic mixed with English
 export function vocabularyFor(terms = [], max = VOCAB_MAX) {
   const seen = new Set(), out = [];
-  const add = (t) => { const w = String(t || "").replace(/\s+/g, " ").trim(), k = w.toLowerCase(); if (w.length >= 3 && w.length <= 60 && !seen.has(k) && out.length < max) { seen.add(k); out.push(w); } };
-  for (const t of terms || []) add(t);
-  for (const e of BASE_DICT) add(e.en);
+  for (const t of terms || []) {
+    const w = String(t || "").replace(/\s+/g, " ").trim(), k = w.toLowerCase();
+    if (w.length >= 3 && w.length <= 60 && !seen.has(k) && out.length < max) { seen.add(k); out.push(w); }
+  }
   return out;
 }
 
 /* → the transcript (a string).  Throws the app's usual API errors (status, timeout …) and AbortError on cancel.
-   `vocabulary` (optional) → customVocabulary; `languageCodes` (optional, e.g. ["ar-EG"]) → a language hint (left out by default: a lecture mixes Arabic and English and Google detects both). */
+   `vocabulary` (optional) → customVocabulary; `languageCodes` (optional, e.g. ["ar-EG","en-US"]) → a language hint; if Google refuses it (400) the same request is sent once without it. */
 export async function transcribeViaModel({ apiKey, model = TRANSCRIBE_MODEL, parts, signal, timeoutMs = 240000, fetchImpl, vocabulary = null, languageCodes = null }) {
   const doFetch = fetchImpl || globalThis.fetch;
   const audio = (parts || []).filter((p) => p && (p.inlineData || p.fileData));
@@ -59,10 +61,13 @@ export async function transcribeViaModel({ apiKey, model = TRANSCRIBE_MODEL, par
     if (Array.isArray(vocabulary) && vocabulary.length) cfg.customVocabulary = vocabulary.slice(0, VOCAB_MAX);
     if (Array.isArray(languageCodes) && languageCodes.length) cfg.languageCodes = languageCodes;
     const body = { contents: [{ role: "user", parts: audio }], generationConfig: { audioTranscriptionConfig: cfg } };
-    const res = await doFetch(`${API_BASE}/${model}:generateContent`, { method: "POST", headers: hdrs(apiKey), body: JSON.stringify(body), signal: ctrl.signal });
-    const raw = await res.text();
+    const send = () => doFetch(`${API_BASE}/${model}:generateContent`, { method: "POST", headers: hdrs(apiKey), body: JSON.stringify(body), signal: ctrl.signal });
+    let res = await send(), raw = await res.text();
+    if (res.status === 400 && cfg.languageCodes) { delete cfg.languageCodes; res = await send(); raw = await res.text(); }
     if (!res.ok) throw apiError(res.status, raw);
     let json = {}; try { json = JSON.parse(raw); } catch (e) { json = {}; }
+    const finish = json.candidates && json.candidates[0] && json.candidates[0].finishReason;
+    if (finish && finish !== "STOP") throw Object.assign(new Error(`unfinished:${finish}`), { unfinished: true });      // cut off → the normal path hears this piece
     const text = ((json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts) || [])
       .filter((p) => !p.thought && typeof p.text === "string").map((p) => p.text).join("");
     if (!text.trim()) throw Object.assign(new Error("empty"), { emptyReply: true });

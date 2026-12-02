@@ -195,13 +195,13 @@ test("GER: one distinct spelling = one item with every position, at most GER.max
 });
 
 /* ── 7 · the speech model with customVocabulary, and the wiring ── */
-test("transcribe-model: customVocabulary (≤ 100, own terms first), VERBATIM, language hint only when asked; the audio is the only content", async () => {
+test("transcribe-model: customVocabulary (≤ 100, own terms only), VERBATIM, language hint only when asked; the audio is the only content", async () => {
   const bodies = [];
   const fetchImpl = async (url, o) => { bodies.push([url, JSON.parse(o.body)]); return { ok: true, text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: "نص" }] } }] }) }; };
   const parts = [{ inlineData: { mimeType: "audio/ogg", data: "AAAA" } }, { text: "ignored" }];
   await TM.transcribeViaModel({ apiKey: "k", parts, fetchImpl, vocabulary: TM.vocabularyFor(["Cancellous", "Sesamoid"]) });
   const cfg = bodies[0][1].generationConfig.audioTranscriptionConfig;
-  assert.equal(cfg.mode, "VERBATIM"); assert.equal(cfg.customVocabulary.length, 100); assert.deepEqual(cfg.customVocabulary.slice(0, 2), ["Cancellous", "Sesamoid"]); assert.ok(!("languageCodes" in cfg));
+  assert.equal(cfg.mode, "VERBATIM"); assert.deepEqual(cfg.customVocabulary, ["Cancellous", "Sesamoid"]); assert.ok(!("languageCodes" in cfg));
   assert.equal(bodies[0][1].contents[0].parts.length, 1); assert.ok(/gemini-3\.5-transcribe:generateContent$/.test(bodies[0][0]));
   assert.ok(!("diarization" in cfg) && !("wordTimestamp" in cfg), "customVocabulary cannot be combined with those");
   await TM.transcribeViaModel({ apiKey: "k", parts, fetchImpl, languageCodes: ["ar-EG"] });

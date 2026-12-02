@@ -1,4 +1,4 @@
-/* v3.91 · the speech engine for ONE free key: 3.1 Flash-Lite first, local speech clean-up, free context terms, ONE text correction (GER).  No network.
+/* v3.91 · the speech engine for ONE free key: 3.1 Flash-Lite first, local speech clean-up, free context terms, ONE text correction (GER, reworked in v3.94).  No network.
    Every path is built with fileURLToPath / path.join (never a URL's .pathname). */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -9,7 +9,6 @@ import * as M from "../src/lib/models.js";
 import * as Q from "../src/lib/quota.js";
 import * as P from "../src/lib/audiopack.js";
 import * as T from "../src/lib/audioterms.js";
-import * as G from "../src/lib/audioger.js";
 import * as A from "../src/lib/audio.js";
 import { timingLine } from "../src/lib/audio-progress.js";
 
@@ -121,70 +120,7 @@ test("contextTerms: title + open files; transcripts of earlier recordings are NO
   assert.match(T.termsNote(["A1b"]), /ONLY where you really hear it/);
 });
 
-/* ── 4 · GER: patches ── */
-const TEXT = "الـ كامسل بون بيتميز بالـ trabeculae وده بيختلف عن سمايل. الضغط 77% مم هغلس عادي. " + "شرح عربي عادي جداً ومفيد للطالب في المحاضرة. ".repeat(40);
-test("applyPatches: longest first, one pass, whole words only, English text and Arabic explanation untouched", () => {
-  const r = G.applyPatches(TEXT, [{ from: "كامسل", to: "Cancellous" }, { from: "سمايل", to: "Sesamoid" }, { from: "77% مم هغلس", to: "0.77 mmHg" }, { from: "مم", to: "XX" }]);
-  assert.ok(r.text.includes("الـ Cancellous بون") && r.text.includes("عن Sesamoid.") && r.text.includes("الضغط 0.77 mmHg عادي"));
-  assert.ok(r.text.includes("trabeculae") && r.text.includes("شرح عربي عادي جداً"));
-  assert.equal(r.applied, 3, "«مم» inside the longer phrase is not patched again"); assert.ok(r.rejected.some((x) => x.from === "مم"));
-  const w = G.applyPatches("كامسلة شيء. " + TEXT, [{ from: "كامسل", to: "Cancellous" }]);
-  assert.ok(w.text.startsWith("كامسلة"), "inside a longer Arabic word: no");
-});
-test("vetPatches: empty / identical / English-from / Arabic-only-to / new-Arabic / newline / huge / missing / duplicate / too-broad are all dropped", () => {
-  const bad = [{ from: "كامسل", to: "" }, { from: "كامسل", to: "   " }, { from: "كامسل", to: "كامسل" }, { from: "trabeculae", to: "Trabeculae" }, { from: "وده", to: "وهذا" },
-    { from: "وده", to: "that is a long arabic explanation الشرح كله ده جديد" }, { from: "كامسل\nبون", to: "X" }, { from: "غايب", to: "Missing" }, { from: "x".repeat(70) + "ع", to: "Y" },
-    { from: "عادي", to: "normal" }, null, { from: 1, to: 2 }, { from: "سمايل", to: "Sesamoid" }, { from: "سمايل", to: "Other" }];
-  const { ok, rejected } = G.vetPatches(bad, TEXT);
-  assert.deepEqual(ok.map((p) => p.from), ["سمايل"].concat([]).length ? ["سمايل"] : []);
-  assert.ok(rejected.length >= 12);
-  assert.equal(G.applyPatches(TEXT, [{ from: "كامسل", to: "" }]).text, TEXT, "an empty replacement can never delete text");
-  assert.equal(G.vetPatches([{ from: "شرح", to: "Explain" }], TEXT).ok.length, 0, "a word that is everywhere is not a term");
-});
-test("parsePatches: JSON, wrapped in fences, cut off (salvaged), garbage → null", () => {
-  assert.equal(G.parsePatches('{"patches":[{"from":"س","to":"x"}]}').length, 1);
-  assert.equal(G.parsePatches('```json\n{"patches":[]}\n```').length, 0);
-  assert.equal(G.parsePatches('{"patches":[{"from":"س","to":"x"},{"from":"ص","to"').length, 1);
-  assert.equal(G.parsePatches("nope"), null);
-});
-test("buildGerBody: flat schema, structured output, Flash text only (no audio), lint-clean, expected terms as spelling reference", () => {
-  const b = G.buildGerBody({ model: "gemini-3.6-flash", text: TEXT, terms: ["Cancellous"] });
-  assert.equal(b.generationConfig.responseMimeType, "application/json");
-  const it = b.generationConfig.responseSchema.properties.patches.items;
-  assert.deepEqual(Object.keys(it.properties), ["from", "to"]); assert.ok(Object.values(it.properties).every((p) => p.type === "STRING"));
-  assert.ok(b.contents[0].parts.every((p) => typeof p.text === "string"));
-  assert.match(b.contents[0].parts[0].text, /Spelling reference.*Cancellous/);
-  assert.ok(!("temperature" in b.generationConfig) && b.generationConfig.thinkingConfig.thinkingLevel === "medium");
-  assert.throws(() => G.buildGerBody({ model: "gemini-flash-latest", text: "x" }));
-});
-
-/* ── 5 · GER: the stage ── */
-const LI = ["gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.8-pro"];
-test("gerCorrect: ONE request on a Flash model, patches applied, counts returned, logged", async () => {
-  const key = freshKey(), calls = [], logs = [];
-  const r = await G.gerCorrect(TEXT, { apiKey: key, models: LI, terms: ["Cancellous"], log: (t, d) => logs.push([t, d]), deps: { request: async (a) => { calls.push(a); return { text: JSON.stringify({ patches: [{ from: "كامسل", to: "Cancellous" }, { from: "سمايل", to: "Sesamoid" }] }) }; } } });
-  assert.equal(calls.length, 1); assert.equal(calls[0].model, "gemini-3.6-flash");
-  assert.equal(r.n, 2); assert.ok(r.text.includes("Cancellous") && r.text.includes("Sesamoid")); assert.equal(r.skipped, undefined);
-  assert.equal(logs[0][0], "audio-ger"); assert.equal(logs[0][1].applied, 2);
-});
-test("gerCorrect: skipped silently (text returned unchanged) for no Flash quota, short / English text, errors, unreadable answers; cancel is the only throw", async () => {
-  const key = freshKey(), never = { request: async () => { throw new Error("must not be called"); } };
-  Q.noteQuotaError(key, "gemini-3.6-flash", { kind: "day", limit: 20, model: "gemini-3.6-flash", retryMs: 0, ids: [] });
-  Q.noteQuotaError(key, "gemini-3.8-flash", { kind: "day", limit: 20, model: "gemini-3.8-flash", retryMs: 0, ids: [] });
-  const a = await G.gerCorrect(TEXT, { apiKey: key, models: LI, deps: never });
-  assert.deepEqual([a.skipped, a.text, a.n], ["no-flash-quota", TEXT, 0]);
-  const k2 = freshKey();
-  assert.equal((await G.gerCorrect("قصير", { apiKey: k2, models: LI, deps: never })).skipped, "too-short");
-  assert.equal((await G.gerCorrect("english only text ".repeat(60), { apiKey: k2, models: LI, deps: never })).skipped, "no-arabic");
-  let n = 0;
-  const e429 = await G.gerCorrect(TEXT, { apiKey: k2, models: LI, deps: { request: async () => { n++; throw Object.assign(new Error("busy"), { status: 429 }); } } });
-  assert.equal(e429.text, TEXT); assert.equal(n, 2, "a 429 (no work done) may try the second Flash model, never more");
-  n = 0;
-  const bad = await G.gerCorrect(TEXT, { apiKey: freshKey(), models: LI, deps: { request: async () => { n++; return { text: "not json" }; } } });
-  assert.deepEqual([bad.skipped, n, bad.text], ["unreadable-answer", 1, TEXT]);
-  const ac = new AbortController(); ac.abort();
-  await assert.rejects(G.gerCorrect(TEXT, { apiKey: freshKey(), models: LI, signal: ac.signal, deps: never }), { name: "AbortError" });
-});
+/* ── 4 / 5 · GER (patches of v3.91 → local phonetic correction + one candidate-choice request in v3.94): see tests/v394-audio-ger.test.mjs ── */
 
 /* ── 6 · the whole job ── */
 const rec = (name = "renal.mp3") => new File([new Uint8Array(5000).map((_, i) => i & 255)], name, { type: "audio/mpeg" });

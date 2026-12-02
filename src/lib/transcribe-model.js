@@ -1,14 +1,18 @@
 /* ───────────── Optional: Google's speech-to-text model, gemini-3.5-transcribe (v3.88) ─────────────
-   OFF by default. Turn it on with setTranscribeModel(true) (or localStorage "clinix:audio:tmodel" = "1" / the model id).
+   OFF by default. Turn it on with setTranscribeModel(true) (or localStorage "clinix:audio:tmodel" = "1" / the model id).  It stays OFF until scripts/audio-ab.mjs, run on a real lecture, shows it
+   beating the current path on term accuracy, latency and cost (v3.94: it was never measured against the current engine; nothing in this repo proves it better).
 
-   It is a plain `generateContent` request (one answer, not a stream) that carries ONLY the audio and `audioTranscriptionConfig: { mode: "VERBATIM" }`; that is all Google documents
-   for this model, so the app's own instruction (English medical terms / Latin digits, no intro) and temperature 0 are NOT sent to it.  If you need those rules, leave it off:
-   the normal path (a Gemini model through generateContent with audio.js's instruction) applies them.
+   It is a plain `generateContent` request (one answer, not a stream) that carries ONLY the audio and `audioTranscriptionConfig: { mode: "VERBATIM", customVocabulary: [...] }`; that is all Google
+   documents for this model, so the app's own instruction (English medical terms / Latin digits, no intro) and temperature 0 are NOT sent to it, and the «words likely to be spoken» line of
+   the normal path travels as `customVocabulary` instead (Google: up to 1 000 phrases, best results up to ~100, distinct domain terms only; it cannot be combined with diarization or word
+   timestamps, which this app never asks for; one unary request ≤ 1 hour of audio). If you need the app's own rules, leave it off: the normal path applies them.
+   Privacy: on a free key Google may use the content to improve its products (the same is true of every free-key request of this app); a paid key is not used for that.
 
    Whatever goes wrong (model not available for the key, a 4xx, a timeout, an empty answer) the caller falls back to the normal path for that piece, and a refusal that says
    "this model cannot be used here" (400 / 403 / 404) switches the model off for the rest of the session so the next pieces do not pay a failed round trip. */
 import { API_BASE, hdrs, apiError, abortError, timeoutError } from "./gemini.js";
 import { TRANSCRIBE_MODEL, isBannedModel } from "./models.js";
+import { BASE_DICT } from "./audiodict.js";
 
 export const TRANSCRIBE_KEY = "clinix:audio:tmodel";
 let _off = false;
@@ -28,8 +32,19 @@ export function setTranscribeModel(on) {
   try { if (on) window.localStorage.setItem(TRANSCRIBE_KEY, typeof on === "string" ? on : "1"); else window.localStorage.removeItem(TRANSCRIBE_KEY); } catch (e) { /* ignore */ }
 }
 
-/* → the transcript (a string).  Throws the app's usual API errors (status, timeout …) and AbortError on cancel. */
-export async function transcribeViaModel({ apiKey, model = TRANSCRIBE_MODEL, parts, signal, timeoutMs = 240000, fetchImpl }) {
+/* the bias list: the student's own terms first (≤ 50 from audioterms.js), then dictionary terms to fill up to `max`; distinct, 3+ letters, no everyday words (the dictionary has none) */
+export const VOCAB_MAX = 100;
+export function vocabularyFor(terms = [], max = VOCAB_MAX) {
+  const seen = new Set(), out = [];
+  const add = (t) => { const w = String(t || "").replace(/\s+/g, " ").trim(), k = w.toLowerCase(); if (w.length >= 3 && w.length <= 60 && !seen.has(k) && out.length < max) { seen.add(k); out.push(w); } };
+  for (const t of terms || []) add(t);
+  for (const e of BASE_DICT) add(e.en);
+  return out;
+}
+
+/* → the transcript (a string).  Throws the app's usual API errors (status, timeout …) and AbortError on cancel.
+   `vocabulary` (optional) → customVocabulary; `languageCodes` (optional, e.g. ["ar-EG"]) → a language hint (left out by default: a lecture mixes Arabic and English and Google detects both). */
+export async function transcribeViaModel({ apiKey, model = TRANSCRIBE_MODEL, parts, signal, timeoutMs = 240000, fetchImpl, vocabulary = null, languageCodes = null }) {
   const doFetch = fetchImpl || globalThis.fetch;
   const audio = (parts || []).filter((p) => p && (p.inlineData || p.fileData));
   if (!audio.length) throw new Error("no audio part");
@@ -40,7 +55,10 @@ export async function transcribeViaModel({ apiKey, model = TRANSCRIBE_MODEL, par
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
   try {
-    const body = { contents: [{ role: "user", parts: audio }], generationConfig: { audioTranscriptionConfig: { mode: "VERBATIM" } } };
+    const cfg = { mode: "VERBATIM" };
+    if (Array.isArray(vocabulary) && vocabulary.length) cfg.customVocabulary = vocabulary.slice(0, VOCAB_MAX);
+    if (Array.isArray(languageCodes) && languageCodes.length) cfg.languageCodes = languageCodes;
+    const body = { contents: [{ role: "user", parts: audio }], generationConfig: { audioTranscriptionConfig: cfg } };
     const res = await doFetch(`${API_BASE}/${model}:generateContent`, { method: "POST", headers: hdrs(apiKey), body: JSON.stringify(body), signal: ctrl.signal });
     const raw = await res.text();
     if (!res.ok) throw apiError(res.status, raw);

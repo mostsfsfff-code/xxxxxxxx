@@ -14,6 +14,8 @@
    • v3.91 · ONE request per lecture (or per piece) on gemini-3.1-flash-lite FIRST (models.js → audioModelOrder; before any other Lite model, which lose accuracy on audio), Flash / Pro only
      as the fail-over of a 429 / 503 or of a loop; the old gate that re-sent «Arabized» pieces to Pro as audio is gone — a single TEXT request on Flash restores the English medical terms instead
      (audioger.js, Structured Output patches applied in code, skipped silently when the free Flash quota is gone);
+   v3.94 · that correction is now LOCAL first (audiophon.js: Arabic spelling → English term by sound, 0 requests, no key needed) and the Flash request only CHOOSES among a few candidates for the
+   phrases the local pass could not settle (one small request, none at all when there is nothing ambiguous): the lecture is never sent whole;
    • v3.91 · the recording is cleaned locally before the compression (audiopack.js: high-pass · presence · compressor) and every request carries the terms of the student's own files
      (lecture title, open PDFs / notes: audioterms.js, regex only, 0 requests) as «expected words, only if really heard»;
    • the same file is never transcribed twice (fingerprint → cached transcript);
@@ -40,7 +42,7 @@ import { cutLoops, createLoopDetector } from "./audioloop.js";
 import { createGlossary, glossaryNote, latinDensity, contextTerms, termsNote } from "./audioterms.js";
 import { gerCorrect } from "./audioger.js";
 import { audioModelOrder } from "./models.js";
-import { transcribeViaModel, getTranscribeModel, transcribeModelOff } from "./transcribe-model.js";
+import { transcribeViaModel, getTranscribeModel, transcribeModelOff, vocabularyFor } from "./transcribe-model.js";
 
 export const MAX_AUDIO = 150 * 1024 * 1024;       // bytes of the recording itself (≈ 2.5 h at 128 kbps; Google's own limit is 9.5 h)
 const INLINE_MAX = 12 * 1024 * 1024;              // bigger than this can only travel through the Files API (a request body is limited to ~20 MB)
@@ -247,7 +249,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     const tm = d.tmodel === undefined ? getTranscribeModel() : d.tmodel;
     if (tm) {
       try {
-        const text = await d.viaModel({ apiKey, model: tm, parts, signal: sig });
+        const text = await d.viaModel({ apiKey, model: tm, parts, signal: sig, vocabulary: vocabularyFor(terms) });
         if (text && !createLoopDetector().check(text, true)) { onChars(text.length); meta.model = tm; meta.attempts = 1; stats.used.add(tm); return text; }
         d.log("audio-tmodel", { fallback: "loop-or-empty", tag });
       } catch (e) {

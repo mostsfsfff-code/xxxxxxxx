@@ -408,7 +408,7 @@ ${styleTail(chips, extra, profile)}${linkBlock(history, "question", extra)}Start
 const STUDY_BAR = `STUDY BAR — each section has ONE job and never copies another:
 • Explained from zero = understanding: the mechanism, cause → effect and the logical order of the topic; never a glossary that the checklist repeats.
 • Must memorize = a high-yield cheat sheet: only the 10 to 15 facts most likely tested (numbers, ratios, classifications, first / last steps), ONE terse line each; never paste a sentence of the explanation.
-• The material may be a lecture transcript: drop the speaker's asides, jokes, administrative remarks and local non-scientific names everywhere, above all in the exam and traps sections.
+• The material may be a lecture transcript: drop the speaker's asides, jokes, administrative remarks and local non-scientific names (not a sentence with a term, number or mechanism), above all in the exam and traps.
 • No persona: begin with the science. No greeting, no role-play, no specialty that the material or the student profile does not state.
 • Fidelity: keep exact facts, units and numbers; never invent doses, ranges, findings or citations; keep facts apart from inferences.
 • Every line adds what the student lacks (definition, mechanism, rule, comparison, memory hook); delete a line that only restates the material.`;

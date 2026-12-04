@@ -111,7 +111,7 @@ const LISTS = () => ({ fast: ["gemini-3.6-flash"], pro: [] });
 const mk = (packed, over = {}) => {
   const calls = { run: [], upload: [] }, cache = new Map();
   return { calls, deps: {
-    cache: { get: async (k) => cache.get(k) || null, set: async (k, v) => { cache.set(k, v); } }, lists: LISTS, uploads: true, ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }),
+    cache: { get: async (k) => cache.get(k) || null, set: async (k, v) => { cache.set(k, v); } }, lists: LISTS, uploads: true, tmodel: "", ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }),
     pack: async () => packed,
     run: async (a) => { calls.run.push(a); return { text: TRANSCRIPT }; },
     upload: async (a) => { calls.upload.push(a); a.onProgress && a.onProgress(a.blob.size, a.blob.size); return { fileUri: "https://g/files/x", mimeType: a.mimeType }; },
@@ -137,5 +137,5 @@ test("Google refuses the packed format → the original is sent; a quota error i
   const r = await A.transcribeAudio(f, { apiKey: "AIzaPACK000003", deps: m1.deps });
   assert.equal(r.via, "native"); assert.equal(m1.deps && n, 2);
   const m2 = mk({ blob }, { run: async () => { throw Object.assign(new Error("quota exceeded, rate limit"), { status: 429 }); } });
-  await assert.rejects(A.transcribeAudio(orig(), { apiKey: "AIzaPACK000004", deps: m2.deps }), /quota/);
+  await assert.rejects(A.transcribeAudio(orig(), { apiKey: "AIzaPACK000004", deps: m2.deps }), (e) => e.quotaExhausted === true && e.status === 429);
 });

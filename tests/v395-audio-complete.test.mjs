@@ -55,9 +55,9 @@ test("vocabulary: only what the student's files contain; multi-word terms kept; 
 test("speech model: a refused language hint is retried without it; a cut-off answer throws (the normal path takes over)", async () => {
   const bodies = [];
   const res = (status, json) => ({ ok: status < 300, status, text: async () => JSON.stringify(json) });
-  const ok = (finishReason) => res(200, { candidates: [{ finishReason, content: { parts: [{ text: SPEECH }] } }] });
+  const ok = (status) => res(200, { status, steps: [{ type: "model_output", content: [{ type: "text", text: SPEECH }] }] });
   const parts = [{ inlineData: { mimeType: "audio/ogg", data: "AAAA" } }];
-  const text = await TM.transcribeViaModel({ apiKey: "k", parts, languageCodes: [...TM.AUDIO_LANGS], fetchImpl: async (u, o) => { bodies.push(JSON.parse(o.body).generationConfig.audioTranscriptionConfig); return bodies.length === 1 ? res(400, { error: { message: "bad language" } }) : ok("STOP"); } });
-  assert.equal(text, SPEECH); assert.deepEqual(bodies[0].languageCodes, ["ar-EG", "en-US"]); assert.ok(!("languageCodes" in bodies[1]));
-  await assert.rejects(TM.transcribeViaModel({ apiKey: "k", parts, fetchImpl: async () => ok("MAX_TOKENS") }), (e) => e.unfinished === true);
+  const text = await TM.transcribeViaModel({ apiKey: "k", parts, languageCodes: [...TM.AUDIO_LANGS], useFiles: false, fetchImpl: async (u, o) => { bodies.push(JSON.parse(o.body).generation_config.transcription_config); return bodies.length === 1 ? res(400, { error: { message: "bad language" } }) : ok("completed"); } });
+  assert.equal(text, SPEECH); assert.deepEqual(bodies[0].language_codes, ["ar-EG", "en-US"]); assert.ok(!("language_codes" in bodies[1]));
+  await assert.rejects(TM.transcribeViaModel({ apiKey: "k", parts, useFiles: false, fetchImpl: async () => ok("incomplete") }), (e) => e.unfinished === true);
 });

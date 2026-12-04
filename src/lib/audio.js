@@ -27,22 +27,26 @@
    • silence / music / no speech → an honest message, never an empty "lesson".
    The functions that talk to the network are injectable (`deps`), so all of this is tested without a network. */
 
-import { runTask, getModelLists, isTransient } from "./gemini.js";
+import { runOnce, getModelLists, isTransient } from "./gemini.js";
 import { tierOf } from "./router.js";
-import { orderForTask } from "./quota.js";
+import { orderForTask, noteQuotaError } from "./quota.js";
 import { uploadToGoogle, FILES_ENABLED, looksLikeFileError, recallUpload, rememberUpload, forgetUpload } from "./gfiles.js";
 import { store } from "./storage.js";
 import { AUDIO_MIME, isAudioFile, mimeFor } from "./audio-types.js";
 import { packAudio, PACK } from "./audiopack.js";
 import { createAudioProgress, timingLine } from "./audio-progress.js";
 import { debugLog } from "./debuglog.js";
-import { CHUNK, parallelFor, mapPool, linkedController, stitchChunks } from "./audiochunks.js";
+import { CHUNK, parallelFor, mapPool, linkedController, stitchChunks, overlapWords } from "./audiochunks.js";
 import { keysOf } from "./keyring.js";
 import { cutLoops, createLoopDetector } from "./audioloop.js";
-import { createGlossary, glossaryNote, latinDensity, contextTerms, termsNote, vocabularyTerms } from "./audioterms.js";
+import { normalizeSpelling, reviewSpans, endLooksCut, thinPieces } from "./audionorm.js";
+import { verifyByEar, verifyOn, VERIFY } from "./audioverify.js";
+import { createGlossary, glossaryNote, latinDensity, contextTerms, termsNote, vocabularyTerms, extractPhrases } from "./audioterms.js";
 import { gerCorrect } from "./audioger.js";
-import { audioModelOrder } from "./models.js";
-import { transcribeViaModel, getTranscribeModel, transcribeModelOff, vocabularyFor, VOCAB_MAX, AUDIO_LANGS } from "./transcribe-model.js";
+import { audioModelOrder, liteAudioModels, TRANSCRIBE_MODEL } from "./models.js";
+import { audioScheduler, redact, classifyError, SCHED } from "./audiosched.js";
+import { GATEWAY_URL } from "./config.js";
+import { transcribeViaModel, getTranscribeModel, vocabularyFor, VOCAB_MAX, AUDIO_LANGS } from "./transcribe-model.js";
 
 export const MAX_AUDIO = 150 * 1024 * 1024;       // bytes of the recording itself (≈ 2.5 h at 128 kbps; Google's own limit is 9.5 h)
 const INLINE_MAX = 12 * 1024 * 1024;              // bigger than this can only travel through the Files API (a request body is limited to ~20 MB)
@@ -111,6 +115,39 @@ export const audioCache = {
     } catch (e) { /* a cache problem never reaches the student */ }
   },
 };
+
+/* v3.97 · the pieces of a LONG recording that are already heard, kept until the whole transcript exists: adding the same file again sends only what is missing */
+export const partsStore = {
+  async get(fp) { try { return (await store.get(`clinix:audio:part:${fp}`)) || {}; } catch (e) { return {}; } },
+  async set(fp, v) { try { await store.set(`clinix:audio:part:${fp}`, v); } catch (e) { /* memory only */ } },
+  async del(fp) { try { await store.del(`clinix:audio:part:${fp}`); } catch (e) { /* ignore */ } },
+};
+
+/* v3.97 · sent to Flash-Lite only (the speech model takes no instructions) */
+export const LITE_NOTE = "قواعد التفاصيل: اكتب الأرقام والجرعات والوحدات والاختصارات وأسماء الأدوية زي ما اتسمعت بالظبط، ومتحذفش أي نفي (مش، ما…ش، لا، not, no)، ومتكملش ولا تصحح كلام المحاضر، ولو كلمة مش واضحة متخمنهاش من القاموس.";
+/* v4.00 · a short natural-language description of the recording, for Flash-Lite only.  The title is used only when it says something (not a phone's automatic file name). */
+const GENERIC_TITLE = /^(whats ?app|audio|aud|voice|record(ing)?|new ?record(ing)?|rec|ptt|vn|track|memo|untitled|تسجيل|صوت|ريكورد)([\s_.()-]|\d|$)/i;
+export function lectureTitle(name) {
+  const t = String(name || "").replace(/\.[a-z0-9]{2,4}$/i, "").replace(/[«»"\n\r]+/g, " ").replace(/_+/g, " ").replace(/\s+/g, " ").trim();
+  const letters = (t.match(/[a-z\u0621-\u064a]/gi) || []).length;
+  return letters >= 4 && letters >= t.replace(/\s/g, "").length / 2 && !GENERIC_TITLE.test(t) ? t.slice(0, 90) : "";
+}
+export function lectureNote(name) {
+  const title = lectureTitle(name);
+  return "About this recording: a university medical / nursing lecture given in Egypt. The lecturer speaks Egyptian colloquial Arabic and switches into English for medical terms, often inside one sentence. " +
+    "Write the Arabic words in the Egyptian form you hear (do not turn them into Modern Standard Arabic) and the English words in English letters." +
+    (title ? ` The recording is titled «${title}»: background only, never write anything that is not said.` : "");
+}
+export const LITE_TERMS = 30;
+export const contextNote = (tail) => (tail ? `للسياق فقط، ده آخر كلام اتقال قبل المقطع ده. متكتبوش تاني: «${tail}»` : "");
+const lastWords = (t, n = 25) => String(t || "").trim().split(/\s+/).slice(-n).join(" ");
+function dropEcho(tail, text) {                                    // a model that repeats the context it was shown: only a LONG repeat is removed
+  if (!tail) return text;
+  const ov = overlapWords(tail, text);
+  if (!(ov.drop >= 8)) return text;
+  const words = [...text.matchAll(/\S+/g)];
+  return words[ov.drop] ? text.slice(words[ov.drop].index) : text;
+}
 
 /* ── browser fallback: any format the browser can play → 16 kHz mono 16-bit WAV (Gemini downsamples to 16 kHz mono itself, so nothing audible is lost) ── */
 export function resampleLinear(data, from, to) {
@@ -183,7 +220,7 @@ export function nextStronger(list, tried) {
    packing → uploading → processing (Google: PROCESSING → ACTIVE) → transcribing → ready. 100 % exists only at «ready». `onStatus(label)` keeps working as before.
    One AbortSignal stops every stage: the compression loop, the upload (XHR abort), the ACTIVE polling and the transcription request. */
 export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {}, onProgress = () => {}, context = null, terms: termsIn = null, deps = {} } = {}) {
-  const d = { run: runTask, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, recall: recallUpload, remember: rememberUpload, forget: forgetUpload, log: debugLog, viaModel: transcribeViaModel, ger: gerCorrect, ...deps };
+  const d = { run: runOnce, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, recall: recallUpload, remember: rememberUpload, forget: forgetUpload, log: debugLog, parts: partsStore, sched: audioScheduler, viaModel: transcribeViaModel, ger: gerCorrect, verify: verifyOn(), ...deps };
   const keyCount = () => { try { return d.keyCount === undefined ? keysOf("gemini").length : d.keyCount; } catch (e) { return 0; } };
   const aborted = () => { if (signal && signal.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
   if (!apiKey) throw new Error("الصوت بيتحوّل لنص بـ Google Gemini، ومحتاج مفتاح. أضف مفتاح من أيقونة 🔑.");
@@ -194,10 +231,12 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   /* v3.91 · the expected words: the recording's own name + the files open next to it (regex over text that is already in memory: no request, no token) */
   let terms = [];
   const termSrc = { title: (context && context.title) || file.name || "", items: (context && context.items) || [] };
-  try { terms = Array.isArray(termsIn) ? termsIn.slice(0, 50) : contextTerms(termSrc); } catch (e) { terms = []; }
+  try { terms = Array.isArray(termsIn) ? termsIn.slice(0, 50) : [...new Set([...extractPhrases(termSrc, { max: 12 }), ...contextTerms(termSrc)])].slice(0, 50); } catch (e) { terms = []; }
   let vocabMemo = null;                                    // built only when the optional speech model is on (up to 100 terms)
   const vocabTerms = () => { if (!vocabMemo) { try { vocabMemo = Array.isArray(termsIn) ? termsIn.slice(0, VOCAB_MAX) : vocabularyTerms(termSrc, { max: VOCAB_MAX }); } catch (e) { vocabMemo = []; } } return vocabMemo; };
-  const hint = termsNote(terms);
+  /* v4.00 · a long list of expected words makes a model write words nobody said: Flash-Lite gets the first LITE_TERMS only (the later correction stage still has them all) */
+  const hint = termsNote(terms.slice(0, LITE_TERMS));
+  const about = d.liteContext === false ? null : lectureNote(termSrc.title);
 
   const willPack = !!deps.pack || (typeof globalThis.AudioEncoder !== "undefined" && file.size >= PACK.minBytes && file.size <= PACK.maxBytes);
   const prog = createAudioProgress({ packing: willPack, emit: (p) => { onStatus(p.detail && p.stage !== "packing" && p.stage !== "ready" ? `${p.label} (${p.detail})` : p.label); onProgress(p); } });
@@ -205,7 +244,16 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   const fp = await fingerprint(file);
   aborted();
   const hit = await d.cache.get(fp);
-  if (hit) { prog.ready("الصوت ده اتفرّغ قبل كده، بنجيبه من الذاكرة (من غير توكنز) ✓"); return { text: hit.text, truncated: !!hit.truncated, cached: true, via: hit.via || "native" }; }
+  if (hit) {
+    prog.ready("الصوت ده اتفرّغ قبل كده، بنجيبه من الذاكرة (من غير توكنز) ✓");
+    let extra = {}, text = hit.text;
+    if (hit.heard || hit.review) extra = { heard: hit.heard, edits: hit.edits, review: hit.review, checks: hit.checks };
+    else try {                                          // v3.96 · a transcript remembered by an older version gets the offline spelling pass too (no request)
+      const s = normalizeSpelling(hit.text, { terms });
+      text = s.text; extra = { heard: s.edits.length ? hit.text : undefined, edits: s.edits, review: reviewSpans(text), checks: { endCut: endLooksCut(text), thin: [], noFinish: 0 } };
+    } catch (e) { /* the remembered text as it is */ }
+    return { text, ...extra, truncated: !!hit.truncated, cached: true, via: hit.via || "native" };
+  }
 
   /* where the recording travels: a link (big files, uploaded once straight from the File) or inline (small ones) */
   let uploaded = false;
@@ -235,32 +283,114 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   /* a rough length from the size (128 kbps ≈ 16 KB/s) only to set patient timeouts: Google reads audio fast, but the first word comes after it has heard it */
   const secs = Math.min(3 * 3600, file.size / 16000);
   const expectedChars = Math.round(secs * 14);
+  let realSecs = 0;                                  // v3.97: the packer knows the true length (a file-size guess would misjudge the token budget)
   /* v3.88 · ONE guarded request for a recording (or one piece of it):
        • the stream is watched LIVE: when the tail of the text becomes a loop (the same sentence 4×, the same 100–4 000 character block twice) the request is stopped at once;
        • a loop, a 503 / busy / timeout (isTransient) → the SAME piece, and only it, is sent again to the next STRONGER model (nextStronger), at most CHUNK.maxAttempts in all;
        • the first attempt carries the whole ordered list exactly as before, so the engine's own fail-over inside one request is unchanged;
        • if every attempt looped, the best text found (cut at the start of the loop) is kept rather than losing the piece; if they failed for another reason the error is thrown;
-       • optional (transcribe-model.js): gemini-3.5-transcribe first, then everything above as the fallback. */
-  const stats = { retries: 0, used: new Set(), incomplete: 0 };                                     // v3.89: every move to another model (a loop, a 503, a timeout) is counted and shown
+       • gemini-3.5-transcribe first when it has room (audiosched.js), a Flash-Lite engine otherwise (v4.00: models.js → LITE_AUDIO_ORDER). */
+  const stats = { retries: 0, used: new Set(), incomplete: 0, noFinish: 0, exhausted: false,
+    /* v3.98 · where each piece went and WHY: noCapacity / circuitOpen = nothing was sent to the speech model; quota429 = Google really refused it */
+    route: { speech: 0, lite: 0, noCapacity: 0, circuitOpen: 0, quota429: 0, otherError: 0 } };                                     // v3.89: every move to another model (a loop, a 503, a timeout) is counted and shown
+  const sched = d.sched, badKeys = new Set();
+  const ownKeys = () => { try { return d.keys ? d.keys() : keysOf("gemini"); } catch (e) { return []; } };
+  const clean = (e) => redact((e && e.message) || e, [apiKey, ...ownKeys()]);
+  const exhausted = (keys, models) => {
+    stats.exhausted = true;
+    const left = Math.min(...keys.flatMap((k) => models.map((m) => sched.openFor(k, m) || 60000)));
+    const when = left > 3600e3 ? "الحصة اليومية بتتجدد منتصف الليل بتوقيت المحيط الهادي." : `جرّب تاني بعد حوالي ${Math.max(1, Math.ceil(left / 60000))} دقيقة.`;
+    return Object.assign(new Error(`حصة التفريغ على مفتاحك خلصت دلوقتي. ${when}`), { status: 429, quotaExhausted: true });
+  };
   const runGuarded = async ({ parts: rawParts, secs: pieceSecs, sig, onChars = () => {}, tag = "", meta = {} }) => {
     const gone = () => { if (sig && sig.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
     const expected = Math.round(pieceSecs * 14);
     gone();
-    const parts = hint ? [...rawParts, { text: hint }] : rawParts;
+    const parts = [...rawParts, { text: LITE_NOTE }, ...(about ? [{ text: about }] : []), ...(hint ? [{ text: hint }] : [])];      // the expected words stay LAST
     const lists = d.lists(apiKey);
-    const ordered = audioModelOrder(orderForTask(apiKey, "audio", [...new Set([...(lists.fast || []), ...(lists.pro || [])])]));   // v3.91: 3.1 Flash-Lite → Flash → Pro → other Lite last
-    const tm = d.tmodel === undefined ? getTranscribeModel() : d.tmodel;
-    if (tm) {
+    const ranked = audioModelOrder(orderForTask(apiKey, "audio", [...new Set([...(lists.fast || []), ...(lists.pro || [])])]));
+    const engines = d.liteModels || liteAudioModels(ranked);                          // v4.00: the Lite engines, most accurate first (models.js)
+    const gaveUp = new Set();
+    /* an uploaded link belongs to the key that uploaded it */
+    const keys = rawParts.some((p) => p && p.fileData) ? [apiKey] : [...new Set([apiKey, ...ownKeys()])].filter(Boolean);
+    const tm = d.tmodel === undefined ? (GATEWAY_URL ? "" : getTranscribeModel()) : d.tmodel;
+    const vocabulary = tm ? vocabularyFor(vocabTerms()) : [];
+    const tmTokens = () => sched.estimate(tm, pieceSecs, vocabulary.join(" ").length);
+    const liteChars = AUDIO_SYSTEM.length + parts.reduce((n, p) => n + (p.text ? p.text.length : 0), 0);
+    const liteEstimate = (m) => sched.estimate(m, pieceSecs, liteChars);
+    /* the first Lite engine that can be asked now or within the longest wait: a short per-minute limit is waited for (accuracy), a long closure (day quota, retired) is not */
+    const pickLite = (usableKeys) => {
+      const left = engines.filter((m) => !gaveUp.has(m));
+      return left.find((m) => usableKeys.some((k) => sched.openFor(k, m) <= SCHED.maxWaitMs)) || left[left.length - 1] || engines[engines.length - 1];
+    };
+    let tmDone = !tm, liteHits = 0, why = "";
+
+    /* → the transcript, or null when this piece has to go on to another lane.  A bad key or a bad request is thrown: another model would not cure it. */
+    const viaSpeechModel = async (ticket) => {
+      let usage = null;
       try {
-        const text = await d.viaModel({ apiKey, model: tm, parts, signal: sig, vocabulary: vocabularyFor(vocabTerms()), languageCodes: AUDIO_LANGS });
-        if (text && !createLoopDetector().check(text, true)) { onChars(text.length); meta.model = tm; meta.attempts = 1; stats.used.add(tm); return text; }
-        d.log("audio-tmodel", { fallback: "loop-or-empty", tag });
+        const text = await d.viaModel({ apiKey: ticket.key, model: tm, parts: rawParts, signal: sig, vocabulary, languageCodes: AUDIO_LANGS, timeoutMs: 150000, onUsage: (u) => { usage = u; }, onResend: () => ticket.again(), onSend: () => ticket.sent(), useFiles: d.uploads !== false });
+        if (text && !createLoopDetector().check(text, true)) {
+          ticket.ok({ promptTokens: usage && usage.promptTokenCount, audioTokens: usage && usage.audioTokens, secs: pieceSecs });
+          stats.route.speech++; onChars(text.length); meta.model = tm; meta.attempts = 1; stats.used.add(tm); return text;
+        }
+        ticket.fail(); tmDone = true; why = "otherError";
+        d.log("audio-route", { tag, from: tm, why: "loop-or-empty", sent: true });
+        return null;
       } catch (e) {
+        if (e && e.upload) ticket.cancel(); else ticket.fail();
         if ((e && e.name === "AbortError") || (sig && sig.aborted)) throw e;
-        if ([400, 403, 404].includes(e && e.status)) { try { transcribeModelOff(); } catch (e2) { /* ignore */ } }
-        d.log("audio-tmodel", { fallback: String((e && e.message) || e).slice(0, 100), status: e && e.status, tag });
+        if (rawParts.some((p) => p && p.fileData) && looksLikeFileError(e)) throw e;      // the link we were given is bad: the caller uploads again
+        const kind = sched.trip(ticket.key, tm, e);
+        d.log("audio-route", { tag, from: tm, why: kind, sent: !(e && e.upload), status: e && e.status, detail: clean(e).slice(0, 100) });
+        if (kind === "auth") { badKeys.add(ticket.key); if (keys.every((k) => badKeys.has(k))) throw e; return null; }
+        if (kind === "bad-request") throw e;
+        if (kind === "quota-day" || kind === "quota-none") { try { noteQuotaError(ticket.key, tm, e.quota); } catch (e2) { /* books only */ } }
+        why = /^quota/.test(kind) ? "quota429" : "otherError";
+        if (!/^quota/.test(kind)) tmDone = true;                                        // another KEY may still have room; another try of this piece after any other failure may not
+        return null;
+      }
+    };
+
+    for (;;) {
+      gone();
+      const usable = keys.filter((k) => !badKeys.has(k));
+      /* 1 · the speech model, only if it has room NOW (never queued for) */
+      if (!tmDone) {
+        let t = null;
+        for (const key of usable) if ((t = sched.tryReserve(key, tm, tmTokens()))) break;
+        if (t) { const text = await viaSpeechModel(t); if (text !== null) return text; continue; }
+        if (!why && usable.length) {
+          const reason = sched.reason(usable[0], tm, tmTokens());
+          why = /^(circuit|daily)/.test(reason) ? "circuitOpen" : "noCapacity";
+          d.log("audio-route", { tag, from: tm, why: why === "circuitOpen" ? "circuit-open" : "no-capacity", reason, sent: false });
+        }
+      }
+      /* 2 · Flash-Lite — or whichever of the two gets room first */
+      const lite = pickLite(usable), allLanes = tm ? [...engines, tm] : engines;
+      const options = usable.map((key) => ({ key, model: lite, tokens: liteEstimate(lite), clamp: true }));
+      if (!tmDone) options.push(...usable.map((key) => ({ key, model: tm, tokens: tmTokens() })));
+      const ticket = await sched.acquire(options, { signal: sig, maxWaitMs: stats.exhausted ? 0 : d.maxWaitMs });
+      if (!ticket) {
+        if (engines.some((m) => m !== lite && !gaveUp.has(m))) { gaveUp.add(lite); continue; }      // the other Lite engine has its own allowance
+        throw exhausted(usable, allLanes);
+      }
+      if (ticket.model !== lite) { const text = await viaSpeechModel(ticket); if (text !== null) return text; continue; }
+      try { const text = await viaLite(ticket, lite); stats.route.lite++; if (tm && why) stats.route[why]++; return text; }
+      catch (e) {
+        if (e && e.liteQuota) { if (!e.hinted && usable.length < 2) liteHits++;           // no time given by Google: nothing to wait for
+          if (++liteHits >= 1 + usable.length) {
+            gaveUp.add(lite); liteHits = 0;
+            if (engines.every((m) => gaveUp.has(m))) throw exhausted(usable, allLanes);
+          }
+          continue; }
+        if (e && e.fatal && usable.length > 1) { badKeys.add(ticket.key); continue; }
+        throw e;
       }
     }
+
+    async function viaLite(ticket, lite) {
+    const ordered = [lite, ...ranked.filter((m) => m !== lite)];                      // the others only rescue a loop / outage
     const tried = new Set();
     let models = ordered, lastErr = null, kept = "", loopsOnly = true, cutOff = "", cutModel = "";
     for (let attempt = 0; attempt < CHUNK.maxAttempts; attempt++) {
@@ -269,7 +399,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       let loop = null, model = "", seen = "", unfinished = "";
       try {
         const r = await d.run({
-          apiKey, task: "audio", models, system: AUDIO_SYSTEM, parts,
+          apiKey: ticket.key, task: "audio", models: [models[0]], system: AUDIO_SYSTEM, parts,
           spec: { levels: ["medium"], budget: 1024 }, maxOut: tag ? 20000 : 60000,
           firstMs: CHUNK.firstByteMs, idleMs: 90000,
           noHedge: true, signal: actrl.signal,
@@ -284,35 +414,47 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
         if (!loop) loop = det.check(String(text || ""), true);                                          // a non-streamed answer is checked once, whole
         /* v3.95 · an answer that did not end with STOP (the output limit, a filter …) is missing the end of the audio: it is never accepted silently */
         if (!loop && r && typeof r === "object" && r.finish && r.finish !== "STOP") unfinished = String(r.finish);
+        if (!loop && !unfinished && r && typeof r === "object" && r.finish === null) stats.noFinish++;     // the stream closed without saying it was done: flagged, not re-paid
+        ticket.ok({ promptTokens: r && r.usage && r.usage.promptTokenCount, secs: pieceSecs });
         if (!loop && !unfinished) { meta.model = model || models[0]; meta.attempts = attempt + 1; stats.used.add(meta.model); return text; }
         seen = String(text || "");
         if (unfinished) { loopsOnly = false; if (seen.length > cutOff.length) { cutOff = seen; cutModel = model || models[0]; } }
       } catch (e) {
         if (!loop) {
           if ((e && e.name === "AbortError") || (sig && sig.aborted)) throw e;
-          if (looksLikeFormatError(e) || !isTransient(e)) throw e;
+          const kind = classifyError(e);
+          const gone404 = kind === "unavailable" && engines.some((m) => m !== lite && !gaveUp.has(m));
+          if ((/^quota/.test(kind) && models[0] === lite) || (gone404 && models[0] === lite)) {   // this engine's own allowance (or it is retired): the scheduler decides what is asked next
+            ticket.fail(); sched.trip(ticket.key, lite, e);
+            if (gone404) gaveUp.add(lite);
+            d.log("audio-route", { tag, from: lite, why: kind });
+            throw Object.assign(new Error("lite-quota"), { liteQuota: true, hinted: !!((e.quota && e.quota.retryMs) || e.retryAfterMs) });
+          }
+          if (looksLikeFormatError(e) || looksLikeFileError(e) || (!isTransient(e) && kind !== "unavailable")) throw e;
           lastErr = e; loopsOnly = false;
         }
       }
       if (loop) { const cut = cutLoops(seen); if (cut.length > kept.length) kept = cut; }
-      d.log("audio-guard", { tag, attempt, model: model || models[0], why: unfinished ? `unfinished:${unfinished}` : loop ? `loop:${loop.period}x${loop.copies}` : String((lastErr && (lastErr.status || lastErr.message)) || "").slice(0, 60) });
+      d.log("audio-guard", { tag, attempt, model: model || models[0], why: unfinished ? `unfinished:${unfinished}` : loop ? `loop:${loop.period}x${loop.copies}` : redact((lastErr && (lastErr.status || lastErr.message)) || "", [apiKey, ...keys]).slice(0, 60) });
       tried.add(model || models[0]);
       const next = nextStronger(ordered, tried);
       if (!next) break;
       stats.retries++;
       models = [next];
+      if (attempt + 1 < CHUNK.maxAttempts) { const t = await sched.acquire([{ key: ticket.key, model: next, tokens: liteEstimate(next), clamp: true }], { signal: sig }); if (!t) break; ticket = t; }
     }
     /* every model that answered stopped early: the longest part is delivered, FLAGGED as incomplete (and not cached) */
-    if (cutOff && cutOff.length >= kept.length) { stats.incomplete++; meta.model = cutModel; meta.attempts = tried.size; stats.used.add(cutModel); return cutOff; }
+    if (cutOff && cutOff.length >= kept.length) { stats.incomplete++; meta.incomplete = true; meta.model = cutModel; meta.attempts = tried.size; stats.used.add(cutModel); return cutOff; }
     if (kept && (loopsOnly || !lastErr)) { meta.model = [...tried].pop(); meta.attempts = tried.size; return kept; }
     if (lastErr) throw lastErr;
     if (kept) return kept;
     throw new Error("التفريغ دخل في تكرار ومقدرتش أكمله. جرّب تاني.");
+    }
   };
   const call = async (parts) => {
     aborted();
     prog.transcribing(0, expectedChars);
-    return runGuarded({ parts, secs, sig: signal, onChars: (n) => prog.transcribing(n, expectedChars) });
+    return runGuarded({ parts, secs: realSecs || secs, sig: signal, onChars: (n) => prog.transcribing(n, expectedChars) });
   };
 
   const attempt = async (blob, mime, via) => {
@@ -335,7 +477,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   const attemptChunks = async (chunks) => {
     const ctrl = linkedController(signal), n = chunks.length, fracs = new Array(n).fill(0);
     const bump = (i, f) => { fracs[i] = Math.max(fracs[i], Math.min(1, f)); prog.chunks(fracs, stats.retries); };
-    d.log("audio-chunks", { n, overlapped: chunks.filter((c) => c.overlapBefore > 0).length, parallel: parallelFor(n, keyCount()), bytes: chunks.map((c) => c.blob.size) });
+    d.log("audio-chunks", { n, overlapped: chunks.filter((c) => c.overlapBefore > 0).length, parallel: Math.min(n, CHUNK.parallelMax, Math.max(6, parallelFor(n, keyCount()))), bytes: chunks.map((c) => c.blob.size) });
     prog.chunks(fracs, stats.retries);
     const partsOf = async (blob) => {
       if (blob.size <= CHUNK.inlineMaxBytes) return [{ inlineData: { mimeType: "audio/ogg", data: await readB64(blob) } }, { text: AUDIO_USER }];
@@ -347,22 +489,39 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     };
     /* v3.90 · the English terms heard in the pieces that are already DONE are handed to the pieces that start later (and to a re-write): the spelling stays one spelling */
     const glossary = createGlossary();
+    const saved = { ...(await d.parts.get(fp)) }, heardSoFar = new Array(n), missed = [];
+    const idOf = (c, i) => `${i}:${c.from.toFixed(1)}:${c.to.toFixed(1)}`;
+    let writing = Promise.resolve();
     const piece = async (c, i) => {
+      const was = saved[idOf(c, i)];
+      if (was && typeof was.text === "string") { heardSoFar[i] = was.text; fracs[i] = 1; prog.chunks(fracs, stats.retries); return { text: was.text, model: was.model || "" }; }
       const csecs = Math.max(1, c.to - c.from), expected = Math.round(csecs * 14);
       const t0 = Date.now(), r0 = stats.retries, meta = {};
-      const parts = await partsOf(c.blob), note = glossaryNote(glossary.top(40));
+      const parts = await partsOf(c.blob), note = glossaryNote(glossary.top(40)), tail = i > 0 && heardSoFar[i - 1] ? lastWords(heardSoFar[i - 1]) : "";
       if (note) parts.push({ text: note });
+      if (tail) parts.push({ text: contextNote(tail) });
       const raw = await runGuarded({ parts, secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}`, meta, onChars: (len) => bump(i, Math.min(0.97, len / expected)) });
       fracs[i] = 1; prog.chunks(fracs, stats.retries);
-      const t = cleanTranscript(raw), text = hasSpeech(t) ? t : "";
+      const t = cleanTranscript(raw), text = hasSpeech(t) ? dropEcho(tail, t) : "";
+      heardSoFar[i] = text;
+      if (!meta.incomplete && text) { saved[idOf(c, i)] = { text, model: meta.model || "" }; writing = writing.then(() => d.parts.set(fp, { ...saved })); await writing; }
       const dn = latinDensity(text);
       d.log("audio-chunk-time", { piece: i + 1, of: n, audioSecs: Math.round(csecs), ms: Date.now() - t0, model: meta.model || "?", attempts: meta.attempts || 0, retriesSoFar: stats.retries - r0, latinDensity: Math.round(dn.density * 100) / 100, glossary: !!note });
       return { text, model: meta.model || "" };
     };
-    const done = await mapPool(chunks, parallelFor(n, keyCount()), async (c, i) => { const r = await piece(c, i); glossary.add(r.text); return r.text; }, ctrl, { staggerMs: d.staggerMs === undefined ? CHUNK.staggerMs : d.staggerMs });
+    /* several in flight: the scheduler keeps the per-minute allowances, so the pool only bounds memory and connections.  An empty allowance does not abort the pieces already running */
+    const width = Math.min(n, CHUNK.parallelMax, Math.max(6, parallelFor(n, keyCount())));
+    const done = await mapPool(chunks, width, async (c, i) => {
+      try { const r = await piece(c, i); glossary.add(r.text); return r.text; }
+      catch (e) { if (!(e && e.quotaExhausted)) throw e; missed.push(e); return ""; }
+    }, ctrl, { staggerMs: d.staggerMs === undefined ? 300 : d.staggerMs });
+    if (missed.length) {
+      const have = n - missed.length;
+      throw Object.assign(new Error(`${missed[0].message}${have ? ` اتفرّغ ${have} من ${n} أجزاء ومحفوظين: ارفع نفس الملف تاني بعدها يكمّل الباقي بس.` : ""}`), { status: 429, quotaExhausted: true });
+    }
     /* v3.91 · no second audio pass here any more: an Arabized English term is restored afterwards, in TEXT, by ONE Flash request for the whole lecture (audioger.js) */
     const texts = done;
-    return { raw: stitchChunks(texts, chunks.slice(1).map((c) => c.overlapBefore || 0)), via: "packed-chunks" };
+    return { raw: stitchChunks(texts, chunks.slice(1).map((c) => c.overlapBefore || 0)), via: "packed-chunks", pieces: chunks.map((c, i) => ({ from: c.from, to: c.to, blob: c.blob, text: texts[i] || "" })) };
   };
 
   /* v3.42 · the upload is the slow part: shrink to 16 kHz mono Opus first (null = send the original as before). v3.84.8: the outcome (sizes or the reason for the fallback) goes to the debug log */
@@ -374,6 +533,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   try { packed = await d.pack(file, { signal, onReport, onStatus: () => {}, onProgress: (p) => prog.packing(p.frac) }); } catch (e) { if (e && e.name === "AbortError") throw e; packed = null; d.log("audio-pack", { fallback: "pack-threw", error: String((e && e.message) || e).slice(0, 120) }); }
   const packMs = Date.now() - tPack0, tText0 = Date.now();
   aborted();
+  if (packed && packed.secs > 0) realSecs = packed.secs;
   if (packed && packed.blob) {
     try { prog.packed(packed.before, packed.after); res = packed.chunks && packed.chunks.length > 1 ? await attemptChunks(packed.chunks) : await attempt(packed.blob, "audio/ogg", "packed"); }
     catch (e) { if (!(e && e.name !== "AbortError" && looksLikeFormatError(e))) throw e; res = null; d.log("audio-pack", { fallback: "google-refused-packed-format" }); }    // Google refused the packed file's format → the original goes as before
@@ -398,24 +558,47 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   if (!hasSpeech(heard)) throw new Error("مفيش كلام مسموع في الملف الصوتي ده (أو الصوت مش واضح). التطبيق بيفرّغ الكلام بس، مش الأصوات زي نبض القلب أو الموسيقى.");
 
   /* v3.91 · GER: ONE text request on Flash restores the English medical terms the Lite model wrote in Arabic letters. Any problem (quota, error, refusal, timeout) → the Lite text goes on, silently. */
-  let text = heard, ger = null;
+  /* v3.96 · `heard` stays as the model wrote it; `text` gets the spelling pass (and then GER) with every change listed */
+  let text = heard, ger = null, edits = [];
+  try { const s = normalizeSpelling(heard, { terms }); if (hasSpeech(s.text)) { text = s.text; edits = s.edits; } } catch (e) { d.log("audio-norm", { failed: String((e && e.message) || e).slice(0, 100) }); }
   aborted();
   if (typeof d.ger === "function") {
     prog.stage("transcribing", 0.99, "جاري التصحيح الطبي للمصطلحات…", "");
     try {
       const lists = d.lists(apiKey);
-      ger = await d.ger(heard, { apiKey, models: [...new Set([...(lists.fast || []), ...(lists.pro || [])])], terms, signal, log: d.log });
+      ger = await d.ger(text, { apiKey, models: [...new Set([...(lists.fast || []), ...(lists.pro || [])])], terms, signal, log: d.log });
     } catch (e) { if (e && e.name === "AbortError") throw e; ger = null; d.log("audio-ger", { failed: String((e && e.message) || e).slice(0, 100) }); }
-    if (ger && !ger.skipped && typeof ger.text === "string" && hasSpeech(ger.text)) text = ger.text; else if (ger && !ger.skipped) ger = { ...ger, skipped: "empty-result" };
+    if (ger && !ger.skipped && typeof ger.text === "string" && hasSpeech(ger.text)) { text = ger.text; edits = edits.concat(ger.edits || []); } else if (ger && !ger.skipped) ger = { ...ger, skipped: "empty-result" };
   }
   const gerRan = !!(ger && !ger.skipped);
 
-  const rec = { text, via: res.via, at: Date.now() };
+  /* v3.96 · what text alone can tell: places to check by ear, and signs that something is missing */
+  let review = [], checks = { endCut: "", thin: [], noFinish: stats.noFinish };
+  try {
+    review = reviewSpans(text);
+    checks = { endCut: endLooksCut(text), thin: res.pieces ? thinPieces(res.pieces) : [], noFinish: stats.noFinish };
+  } catch (e) { d.log("audio-review", { failed: String((e && e.message) || e).slice(0, 100) }); }
+  const pieces = res.pieces || (packed && packed.blob && res.via === "packed" ? [{ from: 0, to: packed.secs, blob: packed.blob, text: heard }] : null);
+  if (d.verify && pieces && (review.length || checks.endCut)) {
+    prog.stage("transcribing", 0.99, "بنسمع المواضع المشكوك فيها تاني…", "");
+    try {
+      const v = await verifyByEar({ pieces, review, textLength: text.length, endCut: !!checks.endCut, signal, readB64, hear: (a) => {
+        const t = sched.tryReserve(apiKey, TRANSCRIBE_MODEL, sched.estimate(TRANSCRIBE_MODEL, VERIFY.maxWindowSecs));
+        if (!t) throw new Error("no room for a second hearing");
+        return d.viaModel({ apiKey, model: TRANSCRIBE_MODEL, languageCodes: AUDIO_LANGS, ...a });
+      } });
+      review = v.review; checks = { ...checks, tail: v.tail };
+      d.log("audio-verify", { requests: v.requests, failed: v.failed });
+    } catch (e) { if (e && e.name === "AbortError") throw e; d.log("audio-verify", { failed: String((e && e.message) || e).slice(0, 100) }); }
+  }
+
+  const extra = { ...(text !== heard ? { heard } : {}), edits, review, checks };
+  const rec = { text, ...extra, via: res.via, at: Date.now() };
   const incomplete = stats.incomplete > 0;
-  if (!incomplete) await d.cache.set(fp, rec);                                      // the corrected text is what is remembered; a cut-off one is not, so adding the file again hears it again
+  if (!incomplete) { await d.cache.set(fp, rec); await d.parts.del(fp); }                                      // the corrected text is what is remembered; a cut-off one is not, so adding the file again hears it again
   const usedModels = [...stats.used], lite = usedModels.length > 0 && usedModels.every((m) => tierOf(m) === "weak");
   const times = { pack: packed ? packMs : 0, transcribe: transcribeMs, retries: stats.retries, lite, ...(gerRan ? { ger: ger.ms, gerN: ger.n } : {}) };
-  d.log("audio-timing", { ...times, via: res.via, packMs: times.pack, transcribeMs, models: usedModels, terms: terms.length, ...(ger ? { gerMs: ger.ms, gerTerms: ger.n, gerReplaced: ger.replaced || 0, gerModel: ger.model || null, ...(ger.skipped ? { gerSkipped: ger.skipped } : {}) } : {}) });
-  prog.ready(incomplete ? `التفريغ ناقص: ${stats.incomplete} جزء وقف قبل آخره` : `الصوت جاهز ✓ · ${timingLine(times)}`);
-  return { text, ...(incomplete ? { incomplete: true } : {}), cached: false, via: res.via, timing: times, ger: ger ? { ran: gerRan, n: ger.n || 0, ms: ger.ms || 0, skipped: ger.skipped || null } : null };
+  d.log("audio-timing", { route: stats.route, ...times, via: res.via, packMs: times.pack, transcribeMs, models: usedModels, terms: terms.length, ...(ger ? { gerMs: ger.ms, gerTerms: ger.n, gerReplaced: ger.replaced || 0, gerModel: ger.model || null, ...(ger.skipped ? { gerSkipped: ger.skipped } : {}) } : {}) });
+  prog.ready(incomplete ? `التفريغ ناقص: ${stats.incomplete} جزء وقف قبل آخره` : `الصوت جاهز ✓ · ${timingLine({ ...times, neutral: true })}`);
+  return { text, ...extra, route: stats.route, ...(incomplete ? { incomplete: true } : {}), cached: false, via: res.via, timing: times, ger: ger ? { ran: gerRan, n: ger.n || 0, ms: ger.ms || 0, skipped: ger.skipped || null } : null };
 }

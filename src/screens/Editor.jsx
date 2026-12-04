@@ -109,7 +109,7 @@ const ResultSection = memo(function ResultSection({ section, value, onChange, ru
         ) : key === "original_question_text" && !section.rich ? (
           <QuestionView text={value} />
         ) : (
-          <RichText text={value} />
+          <RichText text={value} study={key === "explanation"} live={running} />
         )}
         {running && note && !error && <div className="sec-note" role="status"><i /> {note}</div>}
         {error && (

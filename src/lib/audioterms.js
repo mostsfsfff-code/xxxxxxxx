@@ -115,6 +115,33 @@ export function contextTerms({ title = "", items = [] } = {}, opts) {
   return extractTerms(sources, opts);
 }
 
+/* v3.96 · multi-word expressions of the student's own files («phosphate retention», «solubility product»): 2–4 English words on one line,
+   not starting or ending with a function word, seen twice or in a short heading line. */
+const EDGE = new Set("the a an of and or in on to is are be by for with from at as it its this that these which will can may not into than".split(" "));
+export function extractPhrases({ title = "", items = [] } = {}, { max = 20 } = {}) {
+  const seen = new Map();
+  const add = (line, weight) => {
+    const heading = line.trim().split(/\s+/).length <= 5;
+    for (const seg of line.split(/[^A-Za-z' -]+/)) {
+      const w = seg.trim().split(/\s+/).filter(Boolean);
+      for (let n = 2; n <= 4; n++) for (let i = 0; i + n <= w.length; i++) {
+        const g = w.slice(i, i + n);
+        if (EDGE.has(g[0].toLowerCase()) || EDGE.has(g[n - 1].toLowerCase()) || g.every((x) => isEasy(x) || EDGE.has(x.toLowerCase())) || g.some((x) => STOP_EXTRA.has(x.toLowerCase()))) continue;
+        const k = g.join(" ").toLowerCase(), e = seen.get(k) || { t: g.join(" "), score: 0, n: 0 };
+        e.n++; e.score += weight * (heading ? 2 : 1) * n; seen.set(k, e);
+      }
+    }
+  };
+  if (title) add(stem(title), 2);
+  let budget = SCAN_ONE;
+  for (const it of items || []) {
+    if (!it || it.audio || it.video || budget <= 0) continue;
+    const body = String(typeof it.text === "string" ? it.text : it.ptext || "").slice(0, budget); budget -= body.length;
+    for (const line of body.split("\n")) add(line, 1);
+  }
+  return [...seen.values()].filter((e) => e.n >= 2 || e.score >= 4).sort((a, b) => b.score - a.score).slice(0, max).map((e) => e.t);
+}
+
 /* v3.95 · the custom vocabulary of the speech model: first the dictionary terms (single or multi-word, e.g. «Hepatic duct») that really appear in the student's title / files,
    most frequent first; then the other telling terms of the same files.  Nothing in the files = nothing to send. */
 export function vocabularyTerms({ title = "", items = [] } = {}, { max = 100 } = {}) {
@@ -133,7 +160,7 @@ export function vocabularyTerms({ title = "", items = [] } = {}, { max = 100 } =
   }
   found.sort((a, b) => b.words - a.words || b.n - a.n);
   const seen = new Set(), out = [];
-  for (const t of [...found.map((f) => f.t), ...contextTerms({ title, items }, { max })]) {
+  for (const t of [...found.map((f) => f.t), ...extractPhrases({ title, items }), ...contextTerms({ title, items }, { max })]) {
     const k = t.toLowerCase();
     if (!seen.has(k) && out.length < max) { seen.add(k); out.push(t); }
   }

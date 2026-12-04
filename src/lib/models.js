@@ -14,7 +14,7 @@ export const MODELS = Object.freeze({
 /* names that must never be requested: a moving alias, a retired model, a model that is switched off or redirected */
 const BANNED = [/latest/i, /^gemini-3\.5-flash$/i, /^gemini-2\.0-flash-lite/i];
 export const isBannedModel = (m) => BANNED.some((re) => re.test(String(m || "")));
-/* `gemini-3.5-transcribe` (Google's speech-to-text model) is OPTIONAL: off by default, see transcribe-model.js.
+/* `gemini-3.5-transcribe` is the PRIMARY speech engine (v3.97), reached only through transcribe-model.js.
    v3.89: the audio job no longer forces temperature 0 — Gemini 3 keeps Google's default like every other task. */
 /* v3.91 · the order for the speech-to-text job (ONE Lite request per lecture, the medical correction is a separate text step: audioger.js):
      1. MODELS.audio (gemini-3.1-flash-lite) — first, before ANY other Lite model: the newer Lite model loses accuracy on mixed Arabic / medical English audio;
@@ -25,6 +25,15 @@ const isAudioFirst = (m) => m === MODELS.audio || String(m || "").startsWith(MOD
 const AUDIO_RANK = (m) => (isAudioFirst(m) ? 0 : /lite/.test(m) ? 3 : /pro/.test(m) ? 2 : 1);
 export const audioModelOrder = (models) => [...new Set(models || [])].map((m, i) => ({ m, i })).sort((a, b) => AUDIO_RANK(a.m) - AUDIO_RANK(b.m) || a.i - b.i).map((x) => x.m);
 export const TRANSCRIBE_MODEL = "gemini-3.5-transcribe";
+/* v4.00 · the two Lite engines of a lecture transcription, most accurate first.  3.1 Flash-Lite is asked first when the student's key lists it;
+   3.5 Flash-Lite takes over when 3.1 is not listed, retired, or out of quota (and has its own quota, so the Lite capacity adds up).
+   The evidence is thin (one published French medical dictation test, not Arabic): measure on a real lecture with `npm run asr:eval -- --engines lite-3.1,lite-3.5`.
+   To put 3.5 first again, reverse this list. */
+export const LITE_AUDIO_ORDER = Object.freeze([MODELS.audio, MODELS.primary]);
+export const liteAudioModels = (listed) => {
+  const have = new Set(listed || []), out = LITE_AUDIO_ORDER.filter((m) => m === MODELS.primary || have.has(m));
+  return out.length ? out : [MODELS.primary];
+};
 export const ALLOWED_MODELS = Object.freeze([...new Set([MODELS.primary, MODELS.fallback, MODELS.escalation, MODELS.escalationAlt, MODELS.audio])]);
 
 export function assertModel(m) {

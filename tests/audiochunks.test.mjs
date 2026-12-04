@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import * as C from "../src/lib/audiochunks.js";
 import * as P from "../src/lib/audiopack.js";
 import * as A from "../src/lib/audio.js";
+import { __resetScheduler } from "../src/lib/audiosched.js";
+import { beforeEach } from "node:test";
+beforeEach(() => __resetScheduler());
 import { createAudioProgress, timingLine } from "../src/lib/audio-progress.js";
 
 const sil = (mid, len = 0.6) => ({ start: mid - len / 2, end: mid + len / 2, mid });
@@ -78,7 +81,9 @@ const mkFile = () => new File([new Uint8Array(40 * 1048576)], "lecture.mp3", { t
 function env({ n = 5, overlap = [0, 2, 0, 0], text = (i) => `${W[i]} الأول ${W[i]} الثاني ${W[i]} الثالث رقم ${i} تمام`, failAt = -1 } = {}) {
   const chunks = Array.from({ length: n }, (_, i) => ({ blob: new Blob([new Uint8Array(2000 + i)], { type: "audio/ogg" }), from: i * 600, to: (i + 1) * 600, overlapBefore: i ? overlap[i - 1] || 0 : 0 }));
   const st = { models: [], cur: 0, max: 0, parts: [], uploads: 0, runs: 0, cache: new Map(), signals: [] };
+  const mem = new Map();
   const deps = {
+    tmodel: "", parts: { get: async (k) => mem.get(k) || {}, set: async (k, v) => { mem.set(k, v); }, del: async (k) => { mem.delete(k); } },
     pack: async (f, o) => { o.onProgress({ frac: 1 }); return { blob: new Blob([new Uint8Array(9000)]), before: f.size, after: 9000, chunks }; },
     upload: async () => { st.uploads++; return { fileUri: "files/x" }; },
     run: async (a) => {
@@ -93,12 +98,12 @@ function env({ n = 5, overlap = [0, 2, 0, 0], text = (i) => `${W[i]} الأول 
   };
   return { st, deps };
 }
-test("transcribeAudio: pieces go INLINE (base64), ≤ 4 at once, stitched in order, progress says «n من 5 مقاطع», one cache entry for the file", async () => {
+test("transcribeAudio: pieces go INLINE (base64), ≤ 6 at once, stitched in order, progress says «n من 5 مقاطع», one cache entry for the file", async () => {
   const { st, deps } = env();
   const labels = []; const r = await A.transcribeAudio(mkFile(), { apiKey: "k", deps, onProgress: (p) => labels.push(p) });
   assert.equal(st.runs, 5); assert.equal(st.uploads, 0, "no Files API for small pieces");
   assert.ok(st.parts.every((p) => p[0].inlineData && p[0].inlineData.mimeType === "audio/ogg" && p[0].inlineData.data.length > 100));
-  assert.ok(st.max <= 4 && st.max >= 2, `parallel ${st.max}`);
+  assert.ok(st.max <= 6 && st.max >= 2, `parallel ${st.max}`);
   assert.equal(st.signals.length, 5);
   assert.equal(r.via, "packed-chunks"); assert.equal(r.cached, false);
   for (let i = 0; i < 5; i++) assert.ok(r.text.includes(`رقم ${i} `), `piece ${i} present`);
@@ -111,16 +116,16 @@ test("transcribeAudio: pieces go INLINE (base64), ≤ 4 at once, stitched in ord
 test("a piece that fails with a 503 is sent again (alone) to a stronger model; failing on every model stops the job", async () => {
   const a = env({ failAt: 1 }); const r = await A.transcribeAudio(mkFile(), { apiKey: "k", deps: a.deps });
   assert.equal(a.st.runs, 6, "one more request, for that piece only"); assert.ok(r.text.length > 20);
-  assert.ok(a.st.models.filter((m) => m.length === 1).length === 1, "the repeat names ONE model: the next stronger one");
+  assert.deepEqual(a.st.models.map((m) => m[0]).filter((m) => m !== "gemini-3.5-flash-lite"), ["gemini-3.6-flash"], "the repeat goes to the next stronger model");
   const b = env(); b.deps.run = async () => { b.st.runs++; await new Promise((q) => setTimeout(q, 5)); throw Object.assign(new Error("HTTP 503 always"), { status: 503 }); };
   await assert.rejects(A.transcribeAudio(mkFile(), { apiKey: "k", deps: b.deps }), /503/);
-  assert.ok(b.st.runs <= 12, "4 lanes × up to 3 attempts, and the first failure aborts the rest");
+  assert.ok(b.st.runs <= 15, "5 pieces × up to 3 attempts, and the first failure aborts the rest");
 });
 test("the student's cancel stops every piece", async () => {
   const { deps, st } = env(); const ac = new AbortController();
   deps.run = async (x) => { st.runs++; setTimeout(() => ac.abort(), 1); await new Promise((r, j) => x.signal.addEventListener("abort", () => j(Object.assign(new Error("abort"), { name: "AbortError" })))); };
   await assert.rejects(A.transcribeAudio(mkFile(), { apiKey: "k", signal: ac.signal, deps }), (e) => e.name === "AbortError");
-  assert.ok(st.runs <= 4);
+  assert.ok(st.runs <= 6);
 });
 test("a piece with no speech is skipped; all pieces silent → the honest message", async () => {
   const a = env({ text: (i) => (i === 2 ? "[NO_SPEECH]" : `${W[i]} الأول ${W[i]} الثاني ${W[i]} الثالث رقم ${i} تمام`) });
@@ -160,7 +165,7 @@ test("the job: pieces are launched staggered, every request waits at most 45 s f
   assert.ok(st.firstMs.length === 5 && st.firstMs.every((x) => x === 45000));
   for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 15, `launch ${i}`);
   assert.ok(r.timing && r.timing.retries === 0 && r.timing.transcribe >= 0);
-  const line = statuses.at(-1); assert.match(line, /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ (?:Lite|Flash) [\d.]+ث$/, "v3.91: the model family is named, «إعادات» only when something really moved");
+  const line = statuses.at(-1); assert.match(line, /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ [\d.]+ث$/, "v3.97: the model is not named, «إعادات» only when something really moved");
   const tl = logs.find(([t]) => t === "audio-timing"); assert.ok(tl && "packMs" in tl[1] && "transcribeMs" in tl[1] && tl[1].retries === 0);
   assert.equal(logs.filter(([t]) => t === "audio-chunk-time").length, 5, "the real time of every piece");
   assert.ok(logs.find(([t]) => t === "audio-chunk-time")[1].ms >= 0);

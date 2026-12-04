@@ -709,6 +709,9 @@ export const isTransient = (e) => !!e && !e.fatal && !e.dead && !e.blocked && !e
 
 /* v3.84: withBackoff / BACKOFF (wait 2 s → 4 s → 8 s and retry) were removed: a failed request hands over to the next lane at once, it is never slept on. */
 
+/* v3.97 · exactly ONE request to ONE model with ONE key: no other model, no other key, no waiting.  The audio scheduler (audiosched.js) decides what happens next. */
+export const runOnce = (a) => attemptModel({ onAlive: () => {}, onText: () => {}, idleMs: 90000, ...a, model: a.models[0] }).then((r) => ({ ...r, model: a.models[0] }));
+
 /* When every model failed, show the error that tells the student what to DO */
 function bestError(errs, tried) {
   const real = errs.filter((e) => !e.dead);

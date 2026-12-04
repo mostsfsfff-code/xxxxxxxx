@@ -34,13 +34,15 @@ const staged = (engine) => async (o) => {
 
 export const PROVIDERS = {
   /* the app's real engine (transcribeAudio: chunking, fail-over, loop guard, local correction, GER); only the packing is done by ffmpeg instead of WebCodecs */
-  app: async ({ audio, context, prep, chunking, tmodel = "" }) => {
+  app: async ({ audio, context, prep, chunking, tmodel = "", liteModels, liteContext }) => {
     const [apiKey] = need("GEMINI_API_KEY");
-    const pieces = [], blobs = new Map();                       // what each piece heard, for the verification experiment
+    const pieces = [], blobs = new Map(), used = new Set();                       // what each piece heard, for the verification experiment
     let packed;
     const key = (parts) => (parts.find((p) => p.inlineData) || { inlineData: { data: "" } }).inlineData.data;
     const deps = {
       uploads: false, cache: { get: async () => null, set: async () => {} }, tmodel,
+      parts: { get: async () => ({}), set: async () => {}, del: async () => {} },
+      ...(liteModels ? { liteModels } : {}), ...(liteContext === false ? { liteContext: false } : {}),
       pack: async () => {
         packed = await packFile(audio, { prep: prep || "dsp", chunking });
         const list = packed.chunks || [{ from: 0, to: packed.secs, blob: packed.blob }];
@@ -49,14 +51,19 @@ export const PROVIDERS = {
       },
       run: async (args) => {
         const r = await runTask(args), c = blobs.get(key(args.parts));
+        used.add(r.model || args.models[0]);
         if (c) pieces.push({ from: c.from, to: c.to, text: cleanTranscript(r.text) });
         return r;
       },
     };
     const file = Object.assign(blobOf(audio, "audio/mpeg"), { name: basename(audio) });
     const r = await transcribeAudio(file, { apiKey, deps, context });
-    return { text: r.text, stages: r.timing, incomplete: !!r.incomplete, model: tmodel || MODELS.audio, pieces: pieces.sort((a, b) => a.from - b.from), cost: tmodel ? null : appCost(packed.secs, r.text) };
+    return { text: r.text, stages: r.timing, incomplete: !!r.incomplete, model: tmodel || [...used].join(" + "), pieces: pieces.sort((a, b) => a.from - b.from), cost: tmodel ? null : appCost(packed.secs, r.text) };
   },
+
+  /* the app's Flash-Lite path with ONE Lite engine, so the two can be compared on the same lecture (the report names every model that actually answered) */
+  "lite-3.1": (o) => PROVIDERS.app({ ...o, liteModels: [MODELS.audio] }),
+  "lite-3.5": (o) => PROVIDERS.app({ ...o, liteModels: [MODELS.primary] }),
 
   "gemini-transcribe": staged(async ({ terms, prepare }) => {
     const [apiKey] = need("GEMINI_API_KEY");

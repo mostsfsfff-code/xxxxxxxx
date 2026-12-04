@@ -5,6 +5,8 @@ import { speak, warm, cycleSpeed, useSpeechState, useSpeed } from "../lib/speech
 import { fixText } from "../lib/text.js";
 import { layout, dirFor, splitMixed } from "../lib/emphasis.js";
 import { parseBlocks, quoteText } from "../lib/blocks.js";
+import { chainOf, outline, questionOnly, canSelfTest } from "../lib/present.js";
+import { VisFlow, VisTimeline, VisChart } from "./study.jsx";
 const noRawQuote = (s) => { const q = quoteText(s); return q === null ? s : q; };
 import { useLinks, findLinked, titleOf } from "../lib/linkctx.js";
 import { useVocab, setLevel, removeWord, vocabKey } from "../lib/vocab.js";
@@ -135,20 +137,20 @@ function splitLi(s) {
 }
 
 /* v3.78 · one line → one <p> per language when it holds a whole English sentence and a whole Arabic sentence (see splitMixed) */
-function Lines({ s, cls }) {
+function Lines({ s, cls, attrs }) {
   const parts = splitMixed(s);
-  if (parts.length < 2) return <p className={cls} dir={dirOf(s)}><Inline text={s} /></p>;
-  return <div className={cls ? `${cls} ml` : "ml"} dir={dirOf(s)}>{parts.map((x, i) => <p key={i} className="ml-l" dir={dirOf(x)}><Inline text={x} /></p>)}</div>;
+  if (parts.length < 2) return <p {...attrs} className={cls} dir={dirOf(s)}><Inline text={s} /></p>;
+  return <div {...attrs} className={cls ? `${cls} ml` : "ml"} dir={dirOf(s)}>{parts.map((x, i) => <p key={i} className="ml-l" dir={dirOf(x)}><Inline text={x} /></p>)}</div>;
 }
 
 /* ───────── v3.92 · visual blocks of «التفصيص»: a comparison table and a concept map (lib/visual.js decides WHETHER; this draws them, CSS animates them: 0 tokens) ───────── */
 
 /* the table: a tap on a column header spotlights that column (the others dim); a tap again clears it; rows arrive one after the other */
-function VisTable({ b }) {
+function VisTable({ b, attrs }) {
   const [hl, setHl] = useState(-1);
   const wide = b.head.length > 3;
   return (
-    <figure className="vz vz-table" data-wide={wide || undefined} aria-label="جدول مقارنة">
+    <figure {...attrs} className="vz vz-table" data-wide={wide || undefined} aria-label="جدول مقارنة">
       <div className="vz-scroll">
         <table>
           <thead>
@@ -178,11 +180,11 @@ function VisTable({ b }) {
 }
 
 /* the map: the topic in the middle of the top, its branches below (a vertical tree reads well on a phone); a tap on a branch folds / unfolds its leaves */
-function VisMap({ b }) {
+function VisMap({ b, attrs }) {
   const [shut, setShut] = useState(() => new Set());
   const flip = (i) => setShut((p) => { const n = new Set(p); if (n.has(i)) n.delete(i); else n.add(i); return n; });
   return (
-    <figure className="vz vz-map" aria-label="خريطة ذهنية">
+    <figure {...attrs} className="vz vz-map" aria-label="خريطة ذهنية">
       <div className="vz-root" dir={dirOf(b.root)}><Inline text={b.root} /></div>
       <ul className="vz-branches">
         {b.branches.map((br, i) => {
@@ -195,7 +197,7 @@ function VisMap({ b }) {
               </button>
               {open && br.leaves.length > 0 && (
                 <ul className="vz-leaves">
-                  {br.leaves.map((l, j) => <li key={j} style={{ "--j": j }} dir={dirOf(l)}><Inline text={l} /></li>)}
+                  {br.leaves.map((l, j) => <li key={j} style={{ "--j": j }} data-d={(br.depth || [])[j] || undefined} dir={dirOf(l)}><Inline text={l} /></li>)}
                 </ul>
               )}
             </li>
@@ -206,28 +208,45 @@ function VisMap({ b }) {
   );
 }
 
-function Block({ b }) {
+/* `attrs` land on the block's own root element: the DOM stays one flat list under .rt (highlight.js and the CSS rely on that) */
+function Block({ b, attrs, study, test, open, onFold }) {
+  if (study && (b.t === "p" || b.t === "li" || b.t === "num") && !b.v) {
+    const c = chainOf(b.s);
+    if (c) return <VisFlow attrs={attrs} Inline={Inline} plain title={b.t === "num" ? `${b.n}. ${c.label}`.trim() : c.label} steps={c.nodes.map((text) => ({ text, q: false, kids: [] }))} />;
+  }
   switch (b.t) {
     case "table":
-      return <VisTable b={b} />;
+      return <VisTable b={b} attrs={attrs} />;
     case "map":
-      return <VisMap b={b} />;
+      return <VisMap b={b} attrs={attrs} />;
+    case "flow":
+      return <VisFlow attrs={attrs} Inline={Inline} title={b.title} steps={b.steps} />;
+    case "timeline":
+      return <VisTimeline attrs={attrs} Inline={Inline} title={b.title} events={b.events} />;
+    case "chart":
+      return <VisChart attrs={attrs} Inline={Inline} title={b.title} bars={b.bars} />;
     case "h":
-      return <h4><i /><span><Inline text={b.s} /></span></h4>;
+      return onFold
+        ? <h4 {...attrs}><i /><button type="button" className="sx-h" aria-expanded={open} onClick={onFold}><span><Inline text={b.s} /></span><Icon name="chevron" size={16} /></button></h4>
+        : <h4 {...attrs}><i /><span><Inline text={b.s} /></span></h4>;
     case "li": {
+      if (test) {
+        const q = questionOnly(b.s);
+        return <div {...attrs} className="li sx-ask" dir={dirOf(q)}><button type="button" onClick={test}><Inline text={q} /><small dir="rtl">دوس تشوف الحكم والسبب</small></button></div>;
+      }
       const sp = splitLi(b.s);
       if (!sp) {
         const parts = splitMixed(b.s);
-        if (parts.length < 2) return <div className="li" dir={dirOf(b.s)} data-v={b.v || undefined}><em /><p><Inline text={b.s} /></p></div>;
+        if (parts.length < 2) return <div {...attrs} className="li" dir={dirOf(b.s)} data-v={b.v || undefined}><em /><p><Inline text={b.s} /></p></div>;
         return (
-          <div className="li" dir={dirOf(b.s)} data-v={b.v || undefined}><em />
+          <div {...attrs} className="li" dir={dirOf(b.s)} data-v={b.v || undefined}><em />
             <div className="li-body">{parts.map((x, i) => <p key={i} className={i ? "li-sub" : "li-head"} dir={dirOf(x)}><Inline text={x} /></p>)}</div>
           </div>
         );
       }
       /* "Term — meaning — Arabic gloss" → the term on its own line, every part after it on its own calmer line */
       return (
-        <div className="li" dir={dirOf(b.s)} data-v={b.v || undefined}><em />
+        <div {...attrs} className="li" dir={dirOf(b.s)} data-v={b.v || undefined}><em />
           <div className="li-body">
             <p className="li-head" dir={dirOf(sp.head)}><Inline text={sp.head} /></p>
             {sp.rest.flatMap((r) => splitMixed(r)).map((r, i) => <p key={i} className="li-sub" dir={dirOf(r)}><Inline text={r} /></p>)}
@@ -236,25 +255,79 @@ function Block({ b }) {
       );
     }
     case "num":
-      return <div className="num" dir={dirOf(b.s)}><b>{b.n}</b>{splitMixed(b.s).length < 2 ? <p><Inline text={b.s} /></p> : <div className="ml">{splitMixed(b.s).map((x, i) => <p key={i} className="ml-l" dir={dirOf(x)}><Inline text={x} /></p>)}</div>}</div>;
+      return <div {...attrs} className="num" dir={dirOf(b.s)}><b>{b.n}</b>{splitMixed(b.s).length < 2 ? <p><Inline text={b.s} /></p> : <div className="ml">{splitMixed(b.s).map((x, i) => <p key={i} className="ml-l" dir={dirOf(x)}><Inline text={x} /></p>)}</div>}</div>;
     case "quote":
       return <div className="quote" role="note" data-kind="blockquote"><span><Inline text={noRawQuote(b.s)} /></span><SpeakBtn text={noRawQuote(b.s)} label="اسمع الجملة" /></div>;      /* v3.84.8: a quote is a visual block; its «>» marker is never printed */
     case "tip":
-      return <Lines s={b.s} cls="tip" />;
+      return <Lines s={b.s} cls="tip" attrs={attrs} />;
     case "trans":
-      return <p className="trans"><Inline text={b.s} /></p>;
+      return <p {...attrs} className="trans"><Inline text={b.s} /></p>;
     default:
-      return <Lines s={b.s} />;
+      return <Lines s={b.s} attrs={attrs} />;
   }
 }
-const BlockMemo = memo(Block, (a, b) => a.b.t === b.b.t && a.b.s === b.b.s && a.b.v === b.b.v && a.b.n === b.b.n);
+/* the callbacks are bound to the block's index, so their presence (not identity) is what changes a block */
+function Placed(p) {                                   // Block has no hooks: calling it directly is safe; the quote gets its attributes from outside
+  const el = Block(p);
+  return p.b.t === "quote" && p.attrs ? React.cloneElement(el, p.attrs) : el;
+}
+const BlockMemo = memo(Placed, (a, b) => a.b.t === b.b.t && a.b.s === b.b.s && a.b.v === b.b.v && a.b.n === b.b.n && a.study === b.study && !a.test === !b.test && a.open === b.open && !a.onFold === !b.onFold
+  && a.attrs?.id === b.attrs?.id && a.attrs?.["data-folded"] === b.attrs?.["data-folded"] && a.attrs?.["data-sec"] === b.attrs?.["data-sec"]);
 
-export const RichText = memo(function RichText({ text }) {
+/* v3.99 · `study` = the detailed explanation: jump chips, foldable sections, drawn sequences, «اختبر نفسك». Without it the output is what it always was. */
+export const RichText = memo(function RichText({ text, study = false, live = false }) {
   const blocks = useMemo(() => parseBlocks(text), [text]);
   const dir = hasArabic(text) ? "rtl" : "ltr";
+  const map = useMemo(() => outline(blocks), [blocks]);
+  const uid = React.useId();
+  const [shut, setShut] = useState(() => new Set());       // heading indexes folded by the student
+  const [quiz, setQuiz] = useState(false);
+  const [seen, setSeen] = useState(() => new Set());       // options revealed in the self test
+  const nav = study && !live && map.heads.length >= 2;
+  const testable = nav && canSelfTest(blocks, map);
+  const testing = quiz && testable;
+  const kinds = useMemo(() => new Map(map.heads.map((h) => [h.i, h.kind])), [map]);
+
+  const toggle = (i) => setShut((p) => { const n = new Set(p); if (n.has(i)) n.delete(i); else n.add(i); return n; });
+  const startTest = () => {
+    if (testing) { setQuiz(false); setShut(new Set()); return; }
+    setSeen(new Set()); setQuiz(true);
+    setShut(new Set(map.heads.filter((h) => !["ask", "decode", "options"].includes(h.kind)).map((h) => h.i)));     // everything that gives the answer away is folded
+  };
+  const jump = (i) => {
+    setShut((p) => { const n = new Set(p); n.delete(i); return n; });
+    document.getElementById(`${uid}-${i}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
+  const allShut = map.heads.length > 0 && map.heads.every((h) => shut.has(h.i));
+
+  const list = (
+    <div dir={dir} className={study ? "rt sx" : "rt"}>
+      {blocks.map((b, i) => {
+        const o = map.owner[i], head = b.t === "h";
+        const kind = study ? kinds.get(o) || "" : "";
+        const folded = nav && !head && o >= 0 && shut.has(o);
+        const hideQuote = testing && kind === "options" && (b.t === "quote" || b.t === "trans" || b.t === "p");
+        const asking = testing && kind === "options" && b.t === "li" && b.v && !seen.has(i);
+        const attrs = study ? { id: head ? `${uid}-${i}` : undefined, "data-folded": folded || hideQuote || undefined, "data-sec": kind || undefined } : undefined;
+        return <BlockMemo key={i} b={b} study={study} attrs={attrs}
+          open={head ? !shut.has(i) : undefined} onFold={nav && head ? () => toggle(i) : undefined}
+          test={asking ? () => setSeen((p) => new Set(p).add(i)) : undefined} />;
+      })}
+    </div>
+  );
+  if (!nav) return list;
   return (
-    <div dir={dir} className="rt">
-      {blocks.map((b, i) => <BlockMemo key={i} b={b} />)}
+    <div className="sx-wrap">
+      <nav className="sx-bar" dir="rtl" aria-label="أقسام الشرح">
+        <div className="sx-chips">
+          {map.heads.map((h) => <button key={h.i} type="button" dir={dirOf(h.title)} onClick={() => jump(h.i)}>{fixText(h.title).replace(/\*\*/g, "")}</button>)}
+        </div>
+        <div className="sx-acts">
+          <button type="button" onClick={() => { setQuiz(false); setShut(allShut ? new Set() : new Set(map.heads.map((h) => h.i))); }}>{allShut ? "افتح الكل" : "مراجعة بالعناوين"}</button>
+          {testable && <button type="button" aria-pressed={testing} onClick={startTest}>{testing ? "إنهاء الاختبار" : "اختبر نفسك"}</button>}
+        </div>
+      </nav>
+      {list}
     </div>
   );
 });

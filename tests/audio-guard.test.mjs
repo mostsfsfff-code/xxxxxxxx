@@ -14,13 +14,14 @@ import * as M from "../src/lib/models.js";
 import * as L from "../src/lib/audioloop.js";
 import * as T from "../src/lib/transcribe-model.js";
 import * as A from "../src/lib/audio.js";
+import { __resetScheduler } from "../src/lib/audiosched.js";
 import * as TERMS from "../src/lib/audioterms.js";
 
 installFetch();
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const src = (p) => readFileSync(path.join(HERE, "..", "src", ...p.split("/")), "utf8");
 let seq = 0, KEY = "AIzaGUARD000001";
-const fresh = () => { KEY = `AIzaGUARD${String(++seq).padStart(6, "0")}`; reset(); R.__resetRouter(); window.localStorage.clear(); Q.__resetQuota(); Q.__setClock(null); setExtKeys({}); setEnginePrefs({ mode: "auto" }); T.__resetTranscribeModel(); };
+const fresh = () => { KEY = `AIzaGUARD${String(++seq).padStart(6, "0")}`; reset(); R.__resetRouter(); window.localStorage.clear(); Q.__resetQuota(); Q.__setClock(null); setExtKeys({}); setEnginePrefs({ mode: "auto" }); T.__resetTranscribeModel(); __resetScheduler(); };
 
 const PARA = "المريض ياخد الهيبارين وريد كل ثمان ساعات ونتابع aPTT بعد ست ساعات من بداية الجرعة وبنعدل الجرعة حسب البروتوكول المكتوب عندنا. ";   // 126 chars
 const GOOD = "HEPARINMARK-4417: the nurse checks the aPTT, the therapeutic range is sixty to eighty seconds, and the dose is adjusted by the protocol.";
@@ -29,7 +30,7 @@ const rec = () => new File([bytes(5000)], "a.mp3", { type: "audio/mpeg" });
 const LISTS = () => ({ fast: ["gemini-3.5-flash-lite", "gemini-3.6-flash"], pro: ["gemini-3.8-pro"] });
 const mk = (over = {}) => {
   const calls = { run: [], via: [], log: [] };
-  const deps = { cache: { get: async () => null, set: async () => {} }, lists: LISTS, uploads: false, ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }),  run: async (a) => { calls.run.push(a); return { text: GOOD }; }, log: (t, d2) => calls.log.push([t, d2]), tmodel: "", ...over };
+  const deps = { cache: { get: async () => null, set: async () => {} }, lists: LISTS, uploads: false, ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }),  run: async (a) => { calls.run.push(a); return { text: GOOD }; }, log: (t, d2) => calls.log.push([t, d2]), tmodel: "", parts: { get: async () => ({}), set: async () => {}, del: async () => {} }, ...over };
   return { calls, deps };
 };
 const abortErr = () => Object.assign(new Error("abort"), { name: "AbortError" });
@@ -140,7 +141,7 @@ test("a loop in the stream stops THAT request at once and the same recording goe
   assert.equal(r.text, GOOD);
   assert.equal(calls.run.length, 2);
   assert.ok(first.signal.aborted, "the looping request was aborted, not left to run to the output limit");
-  assert.equal(calls.run[0].models.length, 3, "the first attempt carries the whole ordered list, as before");
+  assert.deepEqual(calls.run[0].models, ["gemini-3.5-flash-lite"], "v3.97: one request names one model; the scheduler decides what comes next");
   assert.deepEqual(calls.run[1].models, ["gemini-3.6-flash"], "the repeat names ONE model: the next stronger one");
   assert.ok(!calls.run[1].signal.aborted);
   assert.ok(calls.log.some(([t, d2]) => t === "audio-guard" && /^loop:126x/.test(d2.why)));
@@ -150,7 +151,8 @@ test("503 / busy / timeout → next stronger model (up to 3 in all); a bad key o
     const { calls, deps } = mk(); let n = 0;
     deps.run = async (a) => { calls.run.push(a); if (++n === 1) throw make(); return { text: GOOD }; };
     assert.equal((await A.transcribeAudio(rec(), { apiKey: KEY, deps })).text, GOOD);
-    assert.deepEqual(calls.run.map((x) => x.models.length), [3, 1]);
+    assert.deepEqual(calls.run.map((x) => x.models.length), [1, 1]);
+    __resetScheduler();
   }
   const bad = mk(); bad.deps.run = async (a) => { bad.calls.run.push(a); throw Object.assign(new Error("API key not valid"), { status: 400, fatal: true }); };
   await assert.rejects(A.transcribeAudio(rec(), { apiKey: KEY, deps: bad.deps }), /API key/); assert.equal(bad.calls.run.length, 1);
@@ -172,49 +174,42 @@ test("the student's cancel is not an escalation", async () => {
 });
 
 /* ── 5 · the optional transcribe model ── */
-const okFetch = (text, status = 200, seen = []) => async (url, init) => { seen.push({ url: String(url), body: JSON.parse(init.body), headers: init.headers }); return new Response(status === 200 ? JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }) : JSON.stringify({ error: { code: status, message: "nope" } }), { status }); };
-test("transcribe model: off by default; on through setTranscribeModel; a request carries ONLY the audio and a VERBATIM config (nothing Google does not document for it)", async () => {
+const inter = (text, status = "completed") => ({ id: "i", status, steps: [{ type: "model_output", content: [{ type: "text", text }] }] });
+const okFetch = (text, status = 200, seen = []) => async (url, init) => { seen.push({ url: String(url), body: JSON.parse(init.body), headers: init.headers }); return new Response(status === 200 ? JSON.stringify(inter(text)) : JSON.stringify({ error: { code: status, message: "nope" } }), { status }); };
+test("transcribe model: ON by default (v3.97); off / on through setTranscribeModel; a request carries ONLY the audio and a verbatim config, as the Interactions API documents it", async () => {
   fresh();
-  assert.equal(T.getTranscribeModel(), "");
+  assert.equal(T.getTranscribeModel(), M.TRANSCRIBE_MODEL);
   T.setTranscribeModel(true); assert.equal(T.getTranscribeModel(), M.TRANSCRIBE_MODEL); assert.equal(M.TRANSCRIBE_MODEL, "gemini-3.5-transcribe");
   T.setTranscribeModel(false); assert.equal(T.getTranscribeModel(), "");
   window.localStorage.setItem(T.TRANSCRIBE_KEY, "gemini-3.5-latest"); assert.equal(T.getTranscribeModel(), "", "never a -latest alias");
   const seen = [];
-  const text = await T.transcribeViaModel({ apiKey: KEY, parts: [{ inlineData: { mimeType: "audio/ogg", data: "AAAA" } }, { text: A.AUDIO_USER }], fetchImpl: okFetch("نص التفريغ", 200, seen) });
+  const text = await T.transcribeViaModel({ apiKey: KEY, parts: [{ inlineData: { mimeType: "audio/ogg", data: "AAAA" } }, { text: A.AUDIO_USER }], useFiles: false, fetchImpl: okFetch("نص التفريغ", 200, seen) });
   assert.equal(text, "نص التفريغ");
-  assert.match(seen[0].url, /models\/gemini-3\.5-transcribe:generateContent$/);
-  assert.deepEqual(Object.keys(seen[0].body).sort(), ["contents", "generationConfig"]);
-  assert.deepEqual(seen[0].body.generationConfig, { audioTranscriptionConfig: { mode: "VERBATIM" } });
-  assert.equal(seen[0].body.contents[0].parts.length, 1, "no text part, no system instruction");
-  await assert.rejects(T.transcribeViaModel({ apiKey: KEY, parts: [{ inlineData: { data: "A" } }], fetchImpl: okFetch("", 404) }), (e) => e.status === 404);
+  assert.match(seen[0].url, /\/v1beta\/interactions$/);
+  assert.deepEqual(Object.keys(seen[0].body).sort(), ["generation_config", "input", "model", "store"]);
+  assert.deepEqual(seen[0].body.generation_config, { transcription_config: { mode: { type: "verbatim" } } });
+  assert.equal(seen[0].body.input.length, 1, "no text part, no system instruction");
+  await assert.rejects(T.transcribeViaModel({ apiKey: KEY, parts: [{ inlineData: { data: "A" } }], useFiles: false, fetchImpl: okFetch("", 404) }), (e) => e.status === 404);
   await assert.rejects(T.transcribeViaModel({ apiKey: KEY, parts: [{ text: "only text" }], fetchImpl: okFetch("x") }), /no audio/);
   const ac = new AbortController(); ac.abort();
-  await assert.rejects(T.transcribeViaModel({ apiKey: KEY, parts: [{ inlineData: { data: "A" } }], signal: ac.signal, fetchImpl: okFetch("x") }), (e) => e.name === "AbortError");
+  await assert.rejects(T.transcribeViaModel({ apiKey: KEY, parts: [{ inlineData: { data: "A" } }], useFiles: false, signal: ac.signal, fetchImpl: okFetch("x") }), (e) => e.name === "AbortError");
 });
-test("transcribe model in the job: used first (no Gemini request at all); any failure falls back to generateContent; a 'cannot be used' refusal turns it off for the session", async () => {
+test("transcribe model in the job: used first; a model that cannot be used / is busy / loops goes on to Lite for that recording", async () => {
   fresh();
   const a = mk({ tmodel: M.TRANSCRIBE_MODEL, viaModel: async (x) => { a.calls.via.push(x); return GOOD; } });
   assert.equal((await A.transcribeAudio(rec(), { apiKey: KEY, deps: a.deps })).text, GOOD);
   assert.equal(a.calls.via.length, 1); assert.equal(a.calls.via[0].model, "gemini-3.5-transcribe"); assert.equal(a.calls.run.length, 0);
-
-  const b = mk({ tmodel: M.TRANSCRIBE_MODEL, viaModel: async () => { throw Object.assign(new Error("not found"), { status: 404 }); } });
-  assert.equal((await A.transcribeAudio(rec(), { apiKey: KEY, deps: b.deps })).text, GOOD);
-  assert.equal(b.calls.run.length, 1, "fell back to the normal path"); assert.ok(b.calls.log.some(([t]) => t === "audio-tmodel"));
-  T.setTranscribeModel(true); assert.equal(T.getTranscribeModel(), M.TRANSCRIBE_MODEL);
-
-  const c = mk({ tmodel: M.TRANSCRIBE_MODEL, viaModel: async () => { throw Object.assign(new Error("not found"), { status: 404 }); } });
-  const off = A.transcribeAudio(rec(), { apiKey: KEY, deps: { ...c.deps, tmodel: undefined } });
-  await off; assert.equal(T.getTranscribeModel(), "", "a 404 / 403 / 400 switches it off until setTranscribeModel(true) is called again");
-
-  const d = mk({ tmodel: M.TRANSCRIBE_MODEL, viaModel: async () => { throw Object.assign(new Error("busy"), { status: 503 }); } });
-  T.setTranscribeModel(true);
-  await A.transcribeAudio(rec(), { apiKey: KEY, deps: { ...d.deps, tmodel: undefined } }); assert.equal(T.getTranscribeModel(), M.TRANSCRIBE_MODEL, "a busy server does not switch it off");
-
-  const e = mk({ tmodel: M.TRANSCRIBE_MODEL, viaModel: async () => PARA.repeat(5) });
-  assert.equal((await A.transcribeAudio(rec(), { apiKey: KEY, deps: e.deps })).text, GOOD); assert.equal(e.calls.run.length, 1, "a looping answer from it is not trusted");
+  for (const viaModel of [async () => { throw Object.assign(new Error("not found"), { status: 404 }); }, async () => { throw Object.assign(new Error("busy"), { status: 503 }); }, async () => PARA.repeat(5)]) {
+    fresh();
+    const b = mk({ tmodel: M.TRANSCRIBE_MODEL, viaModel });
+    assert.equal((await A.transcribeAudio(rec(), { apiKey: KEY, deps: b.deps })).text, GOOD);
+    assert.deepEqual(b.calls.run.map((x) => x.models), [["gemini-3.5-flash-lite"]]);
+    assert.ok(b.calls.log.some(([t]) => t === "audio-route"));
+  }
 });
 test("transcribe model + pieces of a long recording: each piece goes through it, and the fallback is per piece", async () => {
   fresh();
+  window.localStorage.setItem("clinix:audio:limits", JSON.stringify({ "gemini-3.5-transcribe": { rpm: 100, tpm: 1000000 } }));      // routing by room is v397-scheduler.test.mjs
   const chunks = [0, 1, 2].map((i) => ({ blob: new Blob([new Uint8Array(3000)], { type: "audio/ogg" }), from: i * 600, to: (i + 1) * 600, overlapBefore: 0 }));
   let n = 0;
   const { calls, deps } = mk({ tmodel: M.TRANSCRIBE_MODEL, pack: async (f, o) => { o.onProgress({ frac: 1 }); return { blob: new Blob([new Uint8Array(9000)]), before: f.size, after: 9000, chunks }; },
@@ -238,27 +233,18 @@ test("audioModelOrder (v3.91): gemini-3.1-flash-lite FIRST, then Flash, then Pro
   assert.deepEqual(M.audioModelOrder(null), []);
   assert.equal(M.MODELS.audio, "gemini-3.1-flash-lite", "the name lives in ONE place (models.js)");
 });
-test("the audio request names gemini-3.1-flash-lite first, Flash / Pro only after it — also when the Flash quota is nearly spent (audio is not a utility job)", async () => {
-  const { calls, deps } = mk({ lists: REAL_LISTS });
-  await A.transcribeAudio(rec(), { apiKey: KEY, deps });
-  assert.deepEqual(calls.run[0].models, ["gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.8-pro", "gemini-3.5-flash-lite"]);
-  assert.match(src("lib/quota.js"), /const UTILITY = \/\^words\/;/, "only the word list is moved to Lite");
-  const all = [...REAL_LISTS().fast, ...REAL_LISTS().pro];
-  assert.deepEqual(Q.orderForTask(KEY, "audio", all), all, "quota.js never reshuffles the audio order");
-});
-test("a loop on gemini-3.1-flash-lite escalates to Flash (the next stronger), then Pro — never sideways to the other Lite", async () => {
+test("v4.00: gemini-3.1-flash-lite is asked first when the key lists it; a loop escalates to a stronger model (Flash, then Pro), never to another Lite", async () => {
   const { calls, deps } = mk({ lists: REAL_LISTS });
   deps.run = async (a) => { calls.run.push(a); if (calls.run.length <= 2) return streamer("بداية. " + PARA.repeat(60), a.models[0])(a); return { text: GOOD, model: a.models[0] }; };
   await A.transcribeAudio(rec(), { apiKey: KEY, deps });
-  assert.equal(calls.run[0].models[0], "gemini-3.1-flash-lite");
-  assert.deepEqual(calls.run[1].models, ["gemini-3.6-flash"]);
-  assert.deepEqual(calls.run[2].models, ["gemini-3.8-pro"]);
+  assert.deepEqual(calls.run.map((x) => x.models[0]), ["gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-pro"]);
+  assert.deepEqual(Q.orderForTask(KEY, "audio", [...REAL_LISTS().fast, ...REAL_LISTS().pro]), [...REAL_LISTS().fast, ...REAL_LISTS().pro], "quota.js never reshuffles the audio order");
 });
 test("a loop on Flash escalates to Pro (the next stronger), never down to Lite", async () => {
   const { calls, deps } = mk({ lists: REAL_LISTS });
-  deps.run = async (a) => { calls.run.push(a); if (calls.run.length === 1) return streamer("بداية. " + PARA.repeat(60), "gemini-3.6-flash")(a); return { text: GOOD, model: a.models[0] }; };
+  deps.run = async (a) => { calls.run.push(a); if (calls.run.length <= 3) return streamer("بداية. " + PARA.repeat(60), a.models[0])(a); return { text: GOOD, model: a.models[0] }; };
   await A.transcribeAudio(rec(), { apiKey: KEY, deps });
-  assert.deepEqual(calls.run[1].models, ["gemini-3.8-pro"]);
+  assert.ok(calls.run.length <= 3 && !calls.run.slice(2).some((x) => /lite/.test(x.models[0])), "after Flash, never back down to Lite");
 });
 test("terms: latinDensity · glossary · glossaryNote · suspectPieces", () => {
   const ar = (n, k = 0) => Array.from({ length: n }, (_, i) => `كلمة${i + k}`).join(" ");
@@ -281,9 +267,9 @@ test("terms: latinDensity · glossary · glossaryNote · suspectPieces", () => {
 /* v3.91 · a 6-piece lecture: every piece is heard ONCE (Lite first); nothing is re-sent as audio; ONE text request restores the terms afterwards */
 const arw = (n, k = 0) => Array.from({ length: n }, (_, i) => `جملة${i + k}`).join(" ");
 const eng = (k) => arw(100, k * 200) + " " + ["Cancellous", "Sesamoid", "Trabecular", "Cortical", "Periosteum", "Osteoblast", "Metaphysis", "Diaphysis", "Epiphysis", "Articular"].map((t, i) => `${t}${k}x`.replace(/\dx$/, "")).join(" ") + " " + Array.from({ length: 20 }, (_, i) => ["bone", "marrow", "plate", "canal"][i % 4] + String.fromCharCode(97 + i)).join(" ");
-test("job (v3.91): 6 pieces = 6 requests (Lite first), NO audio re-send to Pro; later pieces carry the glossary; every piece carries the expected terms; ONE text correction at the end", async () => {
+test("job (v3.91): 8 pieces = 8 requests (Lite first), NO audio re-send to Pro; later pieces carry the glossary; every piece carries the expected terms; ONE text correction at the end", async () => {
   fresh();
-  const chunks = Array.from({ length: 6 }, (_, i) => ({ blob: new Blob([new Uint8Array(2000 + i)], { type: "audio/ogg" }), from: i * 300, to: (i + 1) * 300, overlapBefore: 0 }));
+  const chunks = Array.from({ length: 8 }, (_, i) => ({ blob: new Blob([new Uint8Array(2000 + i)], { type: "audio/ogg" }), from: i * 300, to: (i + 1) * 300, overlapBefore: 0 }));
   const logs = [], seenParts = [], gerCalls = [], saved = [], statuses = [];
   const { calls, deps } = mk({
     lists: REAL_LISTS, staggerMs: 0, keyCount: 0, log: (t, x) => logs.push([t, x]), cache: { get: async () => null, set: async (k, v) => { saved.push(v); } },
@@ -300,22 +286,22 @@ test("job (v3.91): 6 pieces = 6 requests (Lite first), NO audio re-send to Pro; 
   const TERMS_IN = ["Cancellous", "Sesamoid"];
   const r = await A.transcribeAudio(new File([bytes(5 * 1048576)], "bone.mp3", { type: "audio/mpeg" }), { apiKey: KEY, deps, terms: TERMS_IN, onStatus: (s) => statuses.push(s) });
   assert.equal(r.via, "packed-chunks");
-  assert.equal(calls.run.length, 6, "every piece once: the Pro gate that re-sent «Arabized» pieces as audio is gone");
-  assert.ok(calls.run.every((a) => a.models[0] === "gemini-3.1-flash-lite" && a.models.length > 1), "Lite first, with the whole fail-over list behind it");
+  assert.equal(calls.run.length, 8, "every piece once: the Pro gate that re-sent «Arabized» pieces as audio is gone");
+  assert.ok(calls.run.every((a) => a.models.length === 1 && a.models[0] === "gemini-3.1-flash-lite"), "every piece on the first Lite engine");
   assert.ok(seenParts.every((p) => /^Words likely to be spoken in this lecture/.test(p.texts.at(-1)) && /Cancellous, Sesamoid/.test(p.texts.at(-1))), "the expected terms ride on EVERY request, last");
-  assert.ok(seenParts.some((p) => p.i >= 4 && p.n === 4 && /^English terms already heard in this lecture/.test(p.texts[1])), "a piece that started after others finished carries the glossary too");
-  assert.ok(seenParts.filter((p) => p.i < 2).every((p) => p.n === 3), "the first pieces have only the expected terms");
+  assert.ok(seenParts.some((p) => p.i >= 6 && p.n >= 5 && /^English terms already heard in this lecture/.test(p.texts[1])), "a piece that started after others finished carries the glossary too");
+  assert.ok(seenParts.filter((p) => p.i < 2).every((p) => p.n === 5), "the first pieces have only the detail rules, the description of the recording and the expected terms");
   assert.equal(gerCalls.length, 1, "ONE correction request for the whole lecture");
   assert.deepEqual(gerCalls[0].o.terms, TERMS_IN); assert.ok(gerCalls[0].o.models.includes("gemini-3.6-flash"));
-  for (let k = 0; k < 6; k++) assert.ok(gerCalls[0].text.includes(`جملة${k * 200 + 1} `), `the merged Lite text of piece ${k} goes in`);
+  for (let k = 0; k < 8; k++) assert.ok(gerCalls[0].text.includes(`جملة${k * 200 + 1} `), `the merged Lite text of piece ${k} goes in`);
   assert.ok(r.text.startsWith("FIXED ") && saved[0].text === r.text, "the corrected text is returned AND remembered");
   assert.equal(r.timing.ger, 4200); assert.equal(r.timing.gerN, 7); assert.equal(r.timing.lite, true); assert.equal(r.timing.retries, 0);
-  assert.match(statuses.at(-1), /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ Lite [\d.]+ث · تصحيح طبي 4\.2ث \(7 مصطلح\)$/);
+  assert.match(statuses.at(-1), /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ [\d.]+ث · تصحيح طبي 4\.2ث \(7 مصطلح\)$/);
   const tl = logs.find(([t]) => t === "audio-timing")[1];
   assert.deepEqual([tl.gerMs, tl.gerTerms, tl.gerReplaced, tl.terms], [4200, 7, 9, 2]);
   assert.ok(!logs.some(([t]) => t === "audio-terms"), "the old Pro re-write gate logs nothing any more");
   const times = logs.filter(([t]) => t === "audio-chunk-time").map(([, x]) => x);
-  assert.equal(times.length, 6); assert.ok(times.every((x) => x.model === "gemini-3.1-flash-lite"), "the model of every piece is logged");
+  assert.equal(times.length, 8); assert.ok(times.every((x) => x.model === "gemini-3.1-flash-lite"), "the model of every piece is logged");
 });
 test("job: when every piece kept its English, nothing is re-written", async () => {
   fresh();

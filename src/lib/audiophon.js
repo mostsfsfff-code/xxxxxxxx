@@ -13,6 +13,7 @@
    Everything works on the ORIGINAL text by position (no string search), so the same Arabic word that is real Arabic elsewhere is never touched. */
 
 import { BASE_DICT, parseDict } from "./audiodict.js";
+import { isEasy } from "./parse.js";
 
 /* Why so strict: the sound key has no vowels, so a short key is shared by many ordinary Arabic words (measured: «بالاسم» and «Plasma» have the SAME key).
    A term is therefore trusted by sound alone only when its key is long; a short key needs EVIDENCE that the lecture really contains the term: the curated spelling, the same term
@@ -122,7 +123,7 @@ function makeIndex(dict) {
   const entries = [], aliasMap = new Map(), byLen = new Map();
   for (const e of dict) {
     const key = enKey(e.en); if (!key) continue;
-    const row = { en: e.en, words: e.words, key, codes: toCodes(key), hist: hist(key), lower: e.en.toLowerCase(), ctx: !!e.ctx };
+    const row = { en: e.en, words: e.words, key, codes: toCodes(key), hist: hist(key), lower: e.en.toLowerCase(), ctx: !!e.ctx, lec: e.lec || 0 };
     entries.push(row);
     for (const a of e.aliases || []) aliasMap.set(normAr(a).replace(/\s+/g, " ").replace(/^ال(?=.{3})/, ""), row);   // an alias is stored WITHOUT its article: the prefix step peels «ال» off the heard word and puts it back
     if (!byLen.has(key.length)) byLen.set(key.length, []);
@@ -130,6 +131,23 @@ function makeIndex(dict) {
   }
   return { entries, aliasMap, byLen };
 }
+/* v3.96 · Arabic loanwords the lecturer says as Arabic: they stay in Arabic letters, whatever English word they sound like */
+const LOAN = new Set("كالسيوم فيتامين هرمون بروتين هيدروجين اكسجين كربون فوسفور فسفور فوسفات فوسفيت صوديوم بوتاسيوم ماغنسيوم انزيم جلوكوز دكتور كيلو جرام لتر متر".split(" "));
+const isLoan = (n) => LOAN.has(n.replace(/^(?:وبال|وال|فال|بال|كال|لل|ال|و|ب|ف|ل)(?=.{3})/, "").replace(/(?:ات|يه|ه)$/, "")) || LOAN.has(n.replace(/^(?:وبال|وال|فال|بال|كال|لل|ال|و|ب|ف|ل)(?=.{3})/, ""));
+
+/* v3.96 · the lecture's OWN vocabulary: telling English words this very transcript already wrote in Latin letters (any specialty, no dictionary needed).
+   A word written once may itself be a mishearing, so it can only be offered to GER; written twice or more, it may confirm a long, exact sound match. */
+export function lectureTerms(text, { max = 120 } = {}) {
+  const seen = new Map();
+  for (const w of String(text || "").match(/(?<![A-Za-z0-9-])[A-Za-z]{5,}(?![A-Za-z0-9-])/g) || []) {
+    const k = w.toLowerCase(), e = seen.get(k);
+    if (e) e.n++; else if (!isEasy(w)) seen.set(k, { en: w, n: 1 });
+  }
+  return [...seen.values()].sort((a, b) => b.n - a.n).slice(0, max);
+}
+/* short sound keys («Calcium», «severe», «hormone») collide with ordinary Arabic words: a lecture word is only matched through a long key */
+export const LECTURE = { confirm: 0.99, confirmKey: 5, maybe: 0.84, maybeKey: 5 };
+
 const WORD_AR = /[\u0621-\u063A\u0641-\u064A\u0671\u067E\u06A4\u06AF\u0686\u064B-\u065F\u0670\u0640]+/g;
 
 /* a corrector over the base dictionary + extras (strings "Term" / "Term | عربي ; عربي", or the English terms of the student's own files, which are `ctx`) */
@@ -141,7 +159,8 @@ export function createCorrector({ extra = [], ctxTerms = [], dict = BASE_DICT } 
     if (en.length < 5 || !/^[A-Za-z][A-Za-z' -]+$/.test(en) || seen.has(en.toLowerCase())) continue;
     seen.add(en.toLowerCase()); all.push({ en, words: en.split(" ").length, aliases: [], ctx: true });
   }
-  const idx = makeIndex(all), memo = new Map();
+  let idx = makeIndex(all), memo = new Map();
+  const baseIdx = idx;
 
   const SCORE_MIN = 0.7;
   const scoreKey = (key) => {                                           // key → [{ row, sim }] best first (memoised: a lecture repeats its words)
@@ -159,6 +178,13 @@ export function createCorrector({ extra = [], ctxTerms = [], dict = BASE_DICT } 
   /* text → { confirmed, ambiguous, weak, ms }; every item: { start, end, from, to?, cands?, sim, words } in the coordinates of `text` */
   function analyze(text, { maxWindows = 60000 } = {}) {
     const t0 = Date.now(), src = String(text || ""), toks = [];
+    /* v3.96 · add this lecture's own words, and find out whether the built-in dictionary belongs to this specialty at all */
+    const own = lectureTerms(src), known = new Set(all.map((e) => e.en.toLowerCase()));
+    const extraRows = own.filter((o) => !known.has(o.en.toLowerCase())).map((o) => ({ en: o.en, words: 1, aliases: [], lec: o.n }));
+    idx = extraRows.length ? makeIndex([...all, ...extraRows]) : baseIdx; memo = new Map();
+    const evidence = [...new Set([...own.map((o) => o.en.toLowerCase()), ...(ctxTerms || []).map((x) => String(x).toLowerCase())])];
+    const dictWords = new Set(dict.flatMap((e) => e.en.toLowerCase().split(" ")));
+    const offDomain = evidence.length >= 12 && evidence.filter((x) => dictWords.has(x)).length / evidence.length < 0.15;
     let m; WORD_AR.lastIndex = 0;
     while ((m = WORD_AR.exec(src))) toks.push({ s: m.index, e: m.index + m[0].length, raw: m[0], n: normAr(m[0]) });
     const joined = (i, j) => !/[\r\n]/.test(src.slice(toks[i].e, toks[j].s)) && /^[ \t\u00A0]*$/.test(src.slice(toks[i].e, toks[j].s));   // only spaces between: one phrase
@@ -185,25 +211,32 @@ export function createCorrector({ extra = [], ctxTerms = [], dict = BASE_DICT } 
           if (COMMON.has(v.rest) && n === 1) continue;
           const key = collapse([v.rest, ...tail].map(arKey).join(""));
           if (key.length < PHON.supported.minKey) continue;
-          const sc = scoreKey(key); if (!sc.length) continue;
+          let sc = scoreKey(key);
+          if (offDomain) sc = sc.filter((c) => c.row.lec || c.row.ctx || support.has(c.row));      // another specialty: no guesses from the built-in list
+          if (!sc.length) continue;
           const adj = sc.map((c) => ({ row: c.row, sim: c.sim - v.pen - 0.03 * Math.abs(c.row.words - n) }));
           adj.sort((a, b) => b.sim - a.sim);
           if (!best || adj[0].sim > best.sim) best = { sim: adj[0].sim, row: adj[0].row, v, key, cands: adj };
         }
         if (!best) continue;
+        if (!best.alias && n === 1 && isLoan(first.n)) continue;
+        if (!best.alias && best.row.lec && n > 1 && toks.slice(i, i + n).some((t) => isLoan(t.n))) continue;
         if (!best.alias && (COMMON.has(toks[i].n) || COMMON.has(lastTok.n))) continue;      // an ordinary Arabic word never opens or closes a phrase
         const second = best.cands.find((c) => c.row.en.toLowerCase() !== best.row.en.toLowerCase());
         const gapTo2 = second ? best.sim - second.sim : 1;
         const item = { start: first.s, end: lastTok.e, from: src.slice(first.s, lastTok.e), words: n, sim: Math.round(best.sim * 100) / 100, p: best.v.p };
         if (best.alias) { found.push({ ...item, tier: 2, to: attach(best.v.p, best.row.en), term: best.row.en, alias: true }); continue; }
         const keyMin = Math.min(best.key.length, best.row.key.length), sup = support.has(best.row), S = PHON.strict, U = PHON.supported;
-        const sure = sup
+        const lec = best.row.lec;
+        const sure = lec
+          ? lec >= 2 && best.sim >= LECTURE.confirm - best.v.pen && keyMin >= LECTURE.confirmKey
+          : sup
           ? best.sim >= (best.row.ctx ? Math.max(PHON.ctxConfirm, keyMin <= U.shortKey ? U.confirmShort : U.confirmLong) : keyMin <= U.shortKey ? U.confirmShort : U.confirmLong) && keyMin >= U.minKey
           : best.sim >= S.confirm && keyMin >= S.confirmKey;
-        const maybe = sup ? best.sim >= U.maybe && keyMin >= U.minKey : best.sim >= S.maybe && keyMin >= S.maybeKey;
+        const maybe = lec ? best.sim >= LECTURE.maybe && keyMin >= LECTURE.maybeKey : sup ? best.sim >= U.maybe && keyMin >= U.minKey : best.sim >= S.maybe && keyMin >= S.maybeKey;
         if (sure && gapTo2 >= PHON.margin) found.push({ ...item, tier: 2, to: attach(best.v.p, best.row.en), term: best.row.en });
         else if (maybe) {
-          const lim = sup ? U.maybe : S.maybe, seenEn = new Set();
+          const lim = lec ? LECTURE.maybe : sup ? U.maybe : S.maybe, seenEn = new Set();
           const cands = best.cands.filter((c) => c.sim >= lim && c.sim >= best.sim - 0.15 && !seenEn.has(c.row.en) && seenEn.add(c.row.en)).slice(0, PHON.maxCands);
           found.push({ ...item, tier: 1, cands: cands.map((c) => c.row.en) });
         } else if (best.sim >= 0.7) weak++;

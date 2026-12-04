@@ -1,34 +1,32 @@
-/* ───────────── Optional: Google's speech-to-text model, gemini-3.5-transcribe (v3.88) ─────────────
-   OFF by default. Turn it on with setTranscribeModel(true) (or localStorage "clinix:audio:tmodel" = "1" / the model id).  It stays OFF until `npm run asr:eval`, run on real lectures, shows it
-   beating the current path on term accuracy, latency and cost (v3.94: it was never measured against the current engine; nothing in this repo proves it better).
+/* ───────────── Google's speech-to-text model, gemini-3.5-transcribe (v3.88 · PRIMARY engine since v3.97, by the owner's decision) ─────────────
+   Switch it off with setTranscribeModel(false).  Its recognition quality has NOT been measured against the Lite path inside this project (`npm run asr:eval` on real lectures would).
 
-   It is a plain `generateContent` request (one answer, not a stream) that carries ONLY the audio and `audioTranscriptionConfig: { mode: "VERBATIM", customVocabulary: [...] }`; that is all Google
-   documents for this model, so the app's own instruction (English medical terms / Latin digits, no intro) and temperature 0 are NOT sent to it, and the «words likely to be spoken» line of
-   the normal path travels as `customVocabulary` instead (Google: up to 1 000 phrases, best results up to ~100, distinct domain terms only; it cannot be combined with diarization or word
-   timestamps, which this app never asks for; one unary request ≤ 1 hour of audio). If you need the app's own rules, leave it off: the normal path applies them.
-   Privacy: on a free key Google may use the content to improve its products (the same is true of every free-key request of this app); a paid key is not used for that.
+   It is sent through the Interactions API (see transcribeViaModel below): ONLY the audio and `transcription_config`; the app's own instruction and temperature are not sent.
+   Privacy: on a free key Google may use the content to improve its products (the same is true of every free-key request of this app).
 
-   Whatever goes wrong (model not available for the key, a 4xx, a timeout, an empty answer) the caller falls back to the normal path for that piece, and a refusal that says
-   "this model cannot be used here" (400 / 403 / 404) switches the model off for the rest of the session so the next pieces do not pay a failed round trip. */
-import { API_BASE, hdrs, apiError, abortError, timeoutError } from "./gemini.js";
+   What happens when it fails is decided in audio.js / audiosched.js. */
+import { uploadToGoogle, FILES_ENABLED } from "./gfiles.js";
+import { API_ORIGIN } from "./config.js";
+import { hdrs, apiError, abortError, timeoutError } from "./gemini.js";
 import { TRANSCRIBE_MODEL, isBannedModel } from "./models.js";
 
 export const TRANSCRIBE_KEY = "clinix:audio:tmodel";
-let _off = false;
-export const __resetTranscribeModel = () => { _off = false; };
+let _off = false, _noHint = false;
+export const __resetTranscribeModel = () => { _off = false; _noHint = false; };
 export const transcribeModelOff = () => { _off = true; };
 
-/* "" = off, otherwise the model id to try first */
+/* v3.97 · ON by default (the primary engine).  "0" / "off" switches it off; "" = off, otherwise the model id */
 export function getTranscribeModel() {
   if (_off) return "";
   let v = "";
   try { v = String(window.localStorage.getItem(TRANSCRIBE_KEY) || ""); } catch (e) { v = ""; }
-  if (v === "1" || v === "on") return TRANSCRIBE_MODEL;
+  if (v === "0" || v === "off") return "";
+  if (v === "" || v === "1" || v === "on") return TRANSCRIBE_MODEL;
   return v && /transcribe/i.test(v) && !isBannedModel(v) ? v : "";
 }
 export function setTranscribeModel(on) {
   _off = false;
-  try { if (on) window.localStorage.setItem(TRANSCRIBE_KEY, typeof on === "string" ? on : "1"); else window.localStorage.removeItem(TRANSCRIBE_KEY); } catch (e) { /* ignore */ }
+  try { window.localStorage.setItem(TRANSCRIBE_KEY, on ? (typeof on === "string" ? on : "1") : "0"); } catch (e) { /* ignore */ }
 }
 
 /* the bias list (v3.95): ONLY terms the student's own files / title contain, best first, distinct, 3+ letters, at most `max`.
@@ -46,35 +44,66 @@ export function vocabularyFor(terms = [], max = VOCAB_MAX) {
 
 /* → the transcript (a string).  Throws the app's usual API errors (status, timeout …) and AbortError on cancel.
    `vocabulary` (optional) → customVocabulary; `languageCodes` (optional, e.g. ["ar-EG","en-US"]) → a language hint; if Google refuses it (400) the same request is sent once without it. */
-export async function transcribeViaModel({ apiKey, model = TRANSCRIBE_MODEL, parts, signal, timeoutMs = 240000, fetchImpl, vocabulary = null, languageCodes = null }) {
+/* v3.98 · the request as Google's current documentation shows it (https://ai.google.dev/gemini-api/docs/transcribe):
+     Files API upload → POST /v1beta/interactions { model, input: [{ type: "audio", uri, mime_type }], generation_config: { transcription_config } }
+   `custom_vocabulary` may NOT be combined with word timestamps or diarization (the API rejects it): this config never has either.
+   `store: false` — the API keeps interactions by default.  The uploaded file is deleted afterwards (best effort; Google drops it after 48 h anyway).
+   NEVER verified against the live service from this project. */
+export const INTERACTIONS_URL = `${API_ORIGIN}/v1beta/interactions`;
+export function transcriptionConfig({ vocabulary = null, languageCodes = null } = {}) {
+  const cfg = { mode: { type: "verbatim" } };
+  if (Array.isArray(vocabulary) && vocabulary.length) cfg.custom_vocabulary = vocabulary.slice(0, VOCAB_MAX);
+  if (Array.isArray(languageCodes) && languageCodes.length) cfg.language_codes = [...languageCodes];
+  return cfg;
+}
+/* the REST answer has no `output_text` (that is the SDKs' helper): the words are in steps[] → content[] → text */
+export function parseInteraction(json) {
+  const status = json && json.status;
+  if (status && status !== "completed") throw Object.assign(new Error(`unfinished:${status}`), { unfinished: true });
+  const text = ((json && json.steps) || []).filter((s) => s && s.type === "model_output")
+    .flatMap((s) => s.content || []).filter((c) => c && c.type === "text" && typeof c.text === "string").map((c) => c.text).join("");
+  if (!text.trim()) throw Object.assign(new Error("empty"), { emptyReply: true });
+  const u = (json && json.usage) || null, audio = u && (u.input_tokens_by_modality || []).find((m) => String(m.modality).toLowerCase() === "audio");
+  return { text, usage: u ? { promptTokenCount: u.total_input_tokens || 0, audioTokens: (audio && audio.tokens) || 0 } : null };
+}
+
+export async function transcribeViaModel({ apiKey, model = TRANSCRIBE_MODEL, parts, signal, timeoutMs = 240000, fetchImpl, vocabulary = null, languageCodes = null, onUsage = null, onResend = null, onSend = null, useFiles = FILES_ENABLED }) {
   const doFetch = fetchImpl || globalThis.fetch;
-  const audio = (parts || []).filter((p) => p && (p.inlineData || p.fileData));
-  if (!audio.length) throw new Error("no audio part");
+  const audio = (parts || []).find((p) => p && (p.inlineData || p.fileData));
+  if (!audio) throw new Error("no audio part");
   if (signal && signal.aborted) throw abortError();
   const ctrl = new AbortController();
   const link = () => ctrl.abort();
   if (signal) signal.addEventListener("abort", link, { once: true });
-  let timedOut = false;
+  let timedOut = false, uploaded = "";
   const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
   try {
-    const cfg = { mode: "VERBATIM" };
-    if (Array.isArray(vocabulary) && vocabulary.length) cfg.customVocabulary = vocabulary.slice(0, VOCAB_MAX);
-    if (Array.isArray(languageCodes) && languageCodes.length) cfg.languageCodes = languageCodes;
-    const body = { contents: [{ role: "user", parts: audio }], generationConfig: { audioTranscriptionConfig: cfg } };
-    const send = () => doFetch(`${API_BASE}/${model}:generateContent`, { method: "POST", headers: hdrs(apiKey), body: JSON.stringify(body), signal: ctrl.signal });
+    let input;
+    if (audio.fileData) input = { type: "audio", uri: audio.fileData.fileUri, mime_type: audio.fileData.mimeType };
+    else if (useFiles) {
+      const { mimeType = "audio/ogg", data } = audio.inlineData;
+      let f;
+      try { f = await uploadToGoogle({ apiKey, mimeType, data, name: "lecture-audio", signal: ctrl.signal, activeWaitMs: 90000, ...(fetchImpl ? { fetchImpl } : {}) }); }
+      catch (e) { if (ctrl.signal.aborted) throw e; throw Object.assign(new Error(`upload failed: ${(e && e.message) || e}`), { upload: true, status: e && e.status }); }
+      uploaded = (String(f.fileUri).match(/files\/[^/?#]+$/) || [""])[0];
+      input = { type: "audio", uri: f.fileUri, mime_type: f.mimeType || mimeType };
+    } else input = { type: "audio", data: audio.inlineData.data, mime_type: audio.inlineData.mimeType };       // VITE_FILES_API=off
+    const cfg = transcriptionConfig({ vocabulary, languageCodes: _noHint ? null : languageCodes });
+    const send = () => { if (onSend) onSend(); return doFetch(INTERACTIONS_URL, { method: "POST", headers: hdrs(apiKey), body: JSON.stringify({ model, input: [input], store: false, generation_config: { transcription_config: cfg } }), signal: ctrl.signal }); };
     let res = await send(), raw = await res.text();
-    if (res.status === 400 && cfg.languageCodes) { delete cfg.languageCodes; res = await send(); raw = await res.text(); }
+    /* only a refusal OF the language hint earns a second request, and the hint is then left out for the rest of the session */
+    if (res.status === 400 && cfg.language_codes && /language/i.test(raw)) { delete cfg.language_codes; _noHint = true; if (onResend) onResend(); res = await send(); raw = await res.text(); }
     if (!res.ok) throw apiError(res.status, raw);
     let json = {}; try { json = JSON.parse(raw); } catch (e) { json = {}; }
-    const finish = json.candidates && json.candidates[0] && json.candidates[0].finishReason;
-    if (finish && finish !== "STOP") throw Object.assign(new Error(`unfinished:${finish}`), { unfinished: true });      // cut off → the normal path hears this piece
-    const text = ((json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts) || [])
-      .filter((p) => !p.thought && typeof p.text === "string").map((p) => p.text).join("");
-    if (!text.trim()) throw Object.assign(new Error("empty"), { emptyReply: true });
-    return text;
+    const out = parseInteraction(json);
+    if (onUsage && out.usage) onUsage(out.usage);
+    return out.text;
   } catch (e) {
     if (timedOut) throw timeoutError("transcribe-model");
     if (signal && signal.aborted) throw abortError();
     throw e;
-  } finally { clearTimeout(timer); if (signal) signal.removeEventListener("abort", link); }
+  } finally {
+    clearTimeout(timer); if (signal) signal.removeEventListener("abort", link);
+    if (uploaded) Promise.resolve().then(() => doFetch(`${API_ORIGIN}/v1beta/${uploaded}`, { method: "DELETE", headers: { "x-goog-api-key": apiKey } })).catch(() => {});
+  }
 }

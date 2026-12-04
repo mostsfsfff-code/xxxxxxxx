@@ -161,5 +161,5 @@ export async function gerCorrect(text, { apiKey, models = [], terms = [], signal
     return done(src, { skipped: why || "nothing-to-fix", local, asked: items.length, requests, model, tokens, why });
   }
   const terms2 = new Set(edits.map((e) => e.to.replace(/^\S*ـ\s/, "")));
-  return done(out.text, { n: terms2.size, replaced: out.applied, model, local, asked: items.length, requests, tokens, why });
+  return done(out.text, { n: terms2.size, replaced: out.applied, edits: edits.map((e) => ({ from: src.slice(e.start, e.end), to: e.to, why: "term" })), model, local, asked: items.length, requests, tokens, why });
 }

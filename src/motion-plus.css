@@ -118,6 +118,113 @@
 
 
 /* ════════════════════════════════════════════════════════════
+   v3.99 · study view of the detailed explanation (lib/present.js decides, components/study.jsx draws). transform / opacity only.
+   ════════════════════════════════════════════════════════════ */
+.sx-bar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.sx-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.sx-chips button, .sx-acts button, .vz-ctl button { flex: none; min-height: 34px; padding: 4px 12px; border-radius: 999px; border: 1.5px solid var(--line-2); background: var(--card); color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; white-space: nowrap; }
+.sx-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.sx-acts button { color: var(--acc-ink, var(--ink)); background: rgba(var(--acc-rgb, 11, 138, 130), .1); }
+.sx-acts button[aria-pressed="true"], .vz-ctl button[aria-pressed="true"] { background: rgba(var(--acc-rgb, 11, 138, 130), .22); border-color: var(--acc, var(--vz-1)); color: var(--ink); }
+.rt.sx > h4 { scroll-margin-top: 90px; }
+.sx-h { all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+.sx-h:focus-visible, .sx-ask button:focus-visible, .vz-node:focus-visible, .vz-time li:focus-visible, .vz-chart button:focus-visible { outline: 2px solid var(--acc, var(--vz-1)); outline-offset: 2px; }
+.sx-h svg { flex: none; opacity: .6; transition: transform .2s ease; }
+.sx-h[aria-expanded="true"] svg { transform: rotate(180deg); }
+.rt.sx > [data-folded]:not(.hl-flash) { display: none !important; }
+/* the basics: each concept is its own card · the steps: joined by a line */
+.rt.sx > .li[data-sec="basics"] { padding: 10px 12px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--line); }
+.rt.sx > .num { position: relative; }
+.rt.sx > .num:has(+ .num)::after { content: ""; position: absolute; inset-inline-start: 13px; top: 38px; bottom: -16px; width: 2px; background: rgba(var(--acc-rgb, 11, 138, 130), .3); }
+.sx-ask > button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 10px 14px; border-radius: 14px; border: 1.5px dashed var(--line-2); background: var(--card-2); cursor: pointer; }
+.sx-ask small { display: block; font-size: 12px; font-weight: 700; color: var(--ink-3); }
+.rt.sx .sx-ask > em { display: none; }
+.sx-ask > button { flex: 1; }
+
+.vz figcaption { margin-bottom: 8px; font-weight: 900; font-size: 15px; color: var(--ink); }
+.vz-flow ol, .vz-time ol, .vz-chart ul { list-style: none; margin: 0; padding: 0; }
+.vz-flow > ol > li { display: flex; flex-direction: column; align-items: center; animation: vzRow .4s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i, 0) * 70ms); }
+.vz-flow > ol > li:not([data-end])::after { content: "↓"; font-weight: 900; line-height: 1; padding: 3px 0; color: var(--vz-1); }
+.vz-flow > ol > li[data-end] { margin-bottom: 8px; }
+.vz-node { box-sizing: border-box; width: min(100%, 440px); padding: 9px 14px; border-radius: 14px; text-align: center; font-weight: 700; line-height: 1.6; cursor: pointer; overflow-wrap: anywhere;
+  background: var(--card-2); border: 1.5px solid var(--line-2); transition: opacity .25s ease, transform .25s ease; }
+.vz-flow li[data-q] > .vz-node { border-style: dashed; border-color: var(--vz-5); }
+.vz-node[data-on], .vz-time li[data-on] { border-color: var(--vz-1); background: color-mix(in srgb, var(--vz-1) 16%, var(--card)); transform: scale(1.025); }
+.vz-node[data-later], .vz-time li[data-later] { opacity: .3; }
+.vz-fork, .vz-det { list-style: none; margin: 6px 0 0; padding: 0; width: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.vz-fork li { flex: 1 1 140px; max-width: 260px; padding: 8px 12px; border-radius: 12px; text-align: center; border: 1.5px solid var(--line-2); border-top: 3px solid var(--vz-5); background: var(--card); overflow-wrap: anywhere; }
+.vz-det li { font-size: 13.5px; color: var(--ink-3); }
+.vz-ctl { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; font-size: 13px; font-weight: 800; color: var(--ink-3); }
+.vz-time ol { display: flex; flex-direction: column; gap: 8px; }
+.vz-time li { position: relative; display: flex; flex-direction: column; margin-inline-start: 18px; padding: 8px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card-2); cursor: pointer; overflow-wrap: anywhere;
+  transition: opacity .25s ease, transform .25s ease; animation: vzRow .4s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i, 0) * 70ms); }
+.vz-time li::before { content: ""; position: absolute; inset-inline-start: -17px; top: 15px; width: 10px; height: 10px; border-radius: 50%; background: var(--vz-1); }
+.vz-time li:not(:last-child)::after { content: ""; position: absolute; inset-inline-start: -13px; top: 28px; bottom: -22px; width: 2px; background: var(--vz-1); opacity: .35; }
+.vz-time b { color: var(--vz-1); font-size: 13.5px; }
+.vz-chart ul { display: flex; flex-direction: column; gap: 6px; }
+.vz-chart li { transition: opacity .25s ease; }
+.vz-chart li[data-dim] { opacity: .4; }
+.rt .vz-root strong, .rt .vz-root bdi, .rt .vz-root .kw { color: inherit !important; background: none !important; box-shadow: none !important; }
+.vz-chart button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; cursor: pointer; }
+.vz-chart button > span { min-width: 0; overflow-wrap: anywhere; }
+.vz-chart i { grid-column: 1 / -1; display: block; height: 10px; border-radius: 99px; overflow: hidden; background: var(--card-3); direction: ltr; }
+.vz-chart em { display: block; height: 100%; background: linear-gradient(90deg, var(--vz-1), var(--vz-4)); transform-origin: left; animation: vzBar .6s cubic-bezier(.2, .8, .2, 1) backwards; }
+@keyframes vzBar { from { opacity: 0; } to { opacity: 1; } }
+.vz-leaves li[data-d="1"] { margin-inline-start: 16px; } .vz-leaves li[data-d="2"] { margin-inline-start: 32px; } .vz-leaves li[data-d="3"] { margin-inline-start: 48px; }
+
+
+/* ───────── v3.99.2 · COMPUTER ONLY (wide window + mouse). The explanation stays one column; ONLY maps, classifications and comparisons spread out and stand tall. ───────── */
+@media (min-width: 1000px) and (hover: hover) and (pointer: fine) {
+  .rt.sx .vz { margin: 14px 0 18px; padding: 22px 24px; border: 1.5px solid var(--line); border-radius: 20px; background: var(--card); }
+  .rt.sx .vz figcaption { margin-bottom: 16px; font-size: 18px; text-align: center; }
+
+  /* comparison table */
+  .rt.sx .vz-table table { font-size: 16.5px; line-height: 1.8; }
+  .rt.sx .vz-table th, .rt.sx .vz-table td { padding: 18px 20px; }
+  .rt.sx .vz-table thead th { font-size: 16.5px; text-align: center; }
+  .rt.sx .vz-table tbody th { font-size: 15.5px; width: 20%; vertical-align: middle; }
+  .rt.sx .vz-table td { text-align: center; vertical-align: middle; }
+  [dir="rtl"].rt.sx .vz-table td { border-right: 1px solid var(--line); }
+  [dir="ltr"].rt.sx .vz-table td { border-left: 1px solid var(--line); }
+
+  /* mind map / classification: the topic on top, a column per branch */
+  .rt.sx .vz-root { padding: 16px 40px; font-size: 20px; }
+  .rt.sx .vz-branches { flex-direction: row; flex-wrap: wrap; align-items: stretch; gap: 22px 16px; padding-top: 44px; }
+  .rt.sx .vz-branch { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; padding: 0; }
+  .rt.sx .vz-branch::before, .rt.sx .vz-branch:last-child::before { inset-inline-start: calc(50% - 1px); top: -22px; bottom: auto; height: 22px; }
+  .rt.sx .vz-branch::after { display: none; }
+  .rt.sx .vz-bh { justify-content: center; min-height: 64px; padding: 14px 16px; font-size: 17px; text-align: center; border-radius: 16px; }
+  .rt.sx .vz-leaves { flex: 1; margin-top: 10px; padding: 0; gap: 10px; }
+  .rt.sx .vz-leaves li { padding: 12px 14px; font-size: 15.5px; line-height: 1.75; }
+  /* one row of up to five branches can be joined to the topic by one line */
+  .rt.sx .vz-branches:not(:has(> :nth-child(6))) { flex-wrap: nowrap; }
+  .rt.sx .vz-branches:not(:has(> :nth-child(6)))::before { content: ""; position: absolute; top: 0; inset-inline-start: calc(50% - 1px); width: 2px; height: 22px; background: var(--line-2); }
+  /* drawn on the branch itself (not on its button, whose own direction may be left-to-right) */
+  .rt.sx .vz-branches:not(:has(> :nth-child(6))) > .vz-branch:not(:only-child)::after { content: ""; display: block; position: absolute; top: -22px; width: auto; height: 2px; inset-inline: -8px; background: var(--line-2); opacity: 1; }
+  .rt.sx .vz-branches:not(:has(> :nth-child(6))) > .vz-branch:first-child:not(:only-child)::after { inset-inline-start: 50%; }
+  .rt.sx .vz-branches:not(:has(> :nth-child(6))) > .vz-branch:last-child:not(:only-child)::after { inset-inline-end: 50%; }
+
+  /* sequences, decisions, timelines */
+  .rt.sx .vz-node { width: min(100%, 640px); padding: 16px 22px; font-size: 17px; }
+  .rt.sx .vz-fork { flex-wrap: nowrap; align-items: stretch; gap: 16px; margin-top: 14px; }
+  .rt.sx .vz-fork li { flex: 1 1 0; min-width: 0; max-width: none; padding: 18px 16px; font-size: 16.5px; }
+  .rt.sx .vz-flow[data-row] > ol { display: flex; align-items: stretch; }
+  .rt.sx .vz-flow[data-row] > ol > li { flex: 1 1 0; min-width: 0; flex-direction: row; margin: 0; }
+  .rt.sx .vz-flow[data-row] > ol > li:not([data-end])::after { content: "→"; align-self: center; padding: 0 10px; font-size: 22px; }
+  [dir="rtl"].rt.sx .vz-flow[data-row] > ol > li:not([data-end])::after { content: "←"; }
+  .rt.sx .vz-flow[data-row] .vz-node { flex: 1; width: auto; min-width: 0; min-height: 96px; align-content: center; padding: 16px 12px; }
+  .rt.sx .vz-time[data-row] ol { flex-direction: row; align-items: stretch; gap: 16px; }
+  .rt.sx .vz-time[data-row] li { flex: 1 1 0; min-width: 0; min-height: 110px; margin: 22px 0 0; padding: 16px; text-align: center; font-size: 16.5px; }
+  .rt.sx .vz-time[data-row] li::before { inset-inline-start: calc(50% - 6px); top: -22px; width: 12px; height: 12px; }
+  .rt.sx .vz-time[data-row] li:not(:last-child)::after { inset-inline-start: calc(50% + 6px); inset-inline-end: calc(-50% - 10px); top: -17px; bottom: auto; width: auto; height: 2px; }
+
+  /* charts */
+  .rt.sx .vz-chart ul { gap: 16px; }
+  .rt.sx .vz-chart button { font-size: 16.5px; }
+  .rt.sx .vz-chart i { height: 22px; }
+}
+
+/* ════════════════════════════════════════════════════════════
    v3.93 · the round «flashcards» button of a lecture and its study window (components/CardsFab.jsx). transform / opacity only.
    ════════════════════════════════════════════════════════════ */
 @keyframes fcIn { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
@@ -153,6 +260,8 @@
 .fc-done { padding: 6px 0 2px; }
 
 @media (prefers-reduced-motion: reduce) {
+  .vz-flow > ol > li, .vz-time li, .vz-chart em { animation: none !important; }
+  .vz-node, .vz-time li, .vz-chart li, .sx-h svg { transition: none !important; }
   .topbar, .page > .card, .page > section, .home-main > .card, .home-side > .card, .prog-bar i, .chat-msg, .modal > *, .iconbtn-badge i, .drop svg,
   .iconbtn:active, .iconbtn:hover svg, .input:focus, .chat-compose textarea:focus,
   .vz-table tbody tr, .vz-root, .vz-branch, .vz-branch::before, .vz-leaves li { animation: none !important; }

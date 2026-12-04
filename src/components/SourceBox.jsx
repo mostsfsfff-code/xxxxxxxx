@@ -11,6 +11,8 @@ function TranscriptView({ item, onEdit }) {
   const [edit, setEdit] = useState(false);
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState(false);
+  const [asHeard, setAsHeard] = useState(false);
+  const checks = item.checks || {}, review = item.review || [];
   const copy = async () => { try { await navigator.clipboard.writeText(item.text || ""); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch (e) { /* the text can still be selected by hand */ } };
   const words = (item.text || "").trim().split(/\s+/).filter(Boolean).length;
   return (
@@ -23,16 +25,29 @@ function TranscriptView({ item, onEdit }) {
           {edit ? (
             <textarea dir="auto" className="input area" rows={12} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="تعديل التفريغ" style={{ overflow: "auto" }} />
           ) : (
-            <div dir="auto" className="tview-text" tabIndex={0} aria-label="نص التفريغ" style={{ maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap", lineHeight: 1.8, padding: "8px 10px", border: "1px solid rgba(127,127,127,.3)", borderRadius: 8 }}>{item.text}</div>
+            <div dir="auto" className="tview-text" tabIndex={0} aria-label="نص التفريغ" style={{ maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap", lineHeight: 1.8, padding: "8px 10px", border: "1px solid rgba(127,127,127,.3)", borderRadius: 8 }}>{asHeard && item.heard ? item.heard : item.text}</div>
           )}
           <div className="preview-actions" style={{ marginTop: 6 }}>
             <button type="button" className="btn btn-ghost btn-sm" onClick={copy}>{copied ? "اتنسخ ✓" : "انسخ التفريغ"}</button>
+            {item.heard && !edit && <button type="button" className="btn btn-ghost btn-sm" aria-pressed={asHeard} onClick={() => setAsHeard((v) => !v)}>{asHeard ? "النص بعد توحيد المصطلحات" : "النص قبل التوحيد"}</button>}
             {onEdit && !edit && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setDraft(item.text || ""); setEdit(true); }}>عدّل التفريغ</button>}
             {edit && <button type="button" className="btn btn-teal btn-sm" disabled={!draft.trim()} onClick={() => { onEdit(item.id, draft); setEdit(false); }}>احفظ التعديل</button>}
             {edit && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEdit(false)}>إلغاء</button>}
           </div>
           {item.truncated && <p className="doc-hint">التفريغ طويل واتقطع عند أول 150 ألف حرف.</p>}
           {item.incomplete && <p className="doc-hint">تنبيه: التفريغ ناقص، جزء من التسجيل وقف قبل آخره. امسحه وارفع التسجيل تاني.</p>}
+          {checks.endCut && <p className="doc-hint">التفريغ بينتهي في نص جملة («{checks.endCut}»). اسمع آخر التسجيل؛ ما كمّلناش أي كلام من عندنا.</p>}
+          {checks.tail && <p className="doc-hint" dir="auto">سماع تاني لآخر التسجيل: {checks.tail}</p>}
+          {checks.noFinish > 0 && <p className="doc-hint">فيه {checks.noFinish} رد وصل من غير علامة نهاية، فممكن يكون ناقص.</p>}
+          {(checks.thin || []).map((t) => <p className="doc-hint" key={t.piece}>الجزء من الدقيقة {Math.floor(t.from / 60)} لـ {Math.ceil(t.to / 60)} مكتوب فيه كلام قليل جداً. راجعه.</p>)}
+          {review.length > 0 && (
+            <details className="doc-hint">
+              <summary>{review.length} موضع محتاج تتأكد منه بالسماع</summary>
+              <ul>
+                {review.map((r, i) => <li key={i} dir="auto">{r.from}{r.count > 1 ? ` (×${r.count})` : ""}{r.second ? ` · سماع تاني (حوالي الثانية ${r.at}): ${r.second}` : ""}</li>)}
+              </ul>
+            </details>
+          )}
         </div>
       )}
     </div>

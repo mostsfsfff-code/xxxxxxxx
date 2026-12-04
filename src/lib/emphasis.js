@@ -9,10 +9,14 @@
    English phrase is always ONE island, whatever formatting sits inside it.
    Markers:  **bold / key term**    ==yellow highlight (link to an earlier question)==                                   */
 
-const W0 = "[A-Za-z0-9+\\-<>=≥≤±/.%'’&°µμα-ωΑ-Ω×]";             // first char of a token inside a run
-const WN = "[A-Za-z0-9'’\\-–/.%+&,;:!?<>=≥≤±°µμα-ωΑ-Ω×]*";       // the rest of a token (keeps its punctuation)
+/* v3.99 · ⁺ ⁻ ² ₃ belong to their symbol (K⁺, Ca²⁺, HCO₃⁻: left outside the LTR island they were drawn on the wrong side), and an operator in front of a
+   number stays with it («> 5.2»: left outside, a right-to-left line draws it mirrored). */
+const SS = "\u00B2\u00B3\u00B9\u2070-\u209C";
+const OP = "(?:(?:[<>]=?|[≤≥≈~±])[ ]?(?=\\d))";
+const W0 = "[A-Za-z0-9+\\-<>=≥≤±/.%'’&°µμα-ωΑ-Ω×" + SS + "]";             // first char of a token inside a run
+const WN = "[A-Za-z0-9'’\\-–/.%+&,;:!?<>=≥≤±°µμα-ωΑ-Ω×" + SS + "]*";       // the rest of a token (keeps its punctuation)
 const PAR = "\\([A-Za-z0-9 ,.'’\\-/%+&<>=≥≤±]*\\)";
-export const LATIN_RUN = new RegExp(`(?:[A-H]\\)[ ]+)?(?:[A-Za-z0-9]|[µμα-ωΑ-Ω](?=[A-Za-z0-9\\-]))${WN}(?:[ ]+(?:${W0}${WN}|${PAR}))*(?:[ ]*${PAR})?`, "g");
+export const LATIN_RUN = new RegExp(`(?:[A-H]\\)[ ]+)?(?:${OP})?(?:[A-Za-z0-9]|[µμα-ωΑ-Ω](?=[A-Za-z0-9\\-]))${WN}(?:[ ]+(?:${W0}${WN}|${PAR}))*(?:[ ]*${PAR})?`, "g");
 
 const isLetter = (c) => !!c && /[\p{L}\p{M}]/u.test(c);
 const BOLD = 1, HL = 2;

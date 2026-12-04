@@ -215,7 +215,8 @@ export async function readItem(file, opts = {}) {
     const { transcribeAudio } = await import("./audio.js");
     const r = await transcribeAudio(file, { apiKey: opts.apiKey, signal: opts.signal, onStatus: opts.onStatus, onProgress: opts.onProgress, context: { title: file.name || "", items: opts.contextItems || [] } });      // v3.91: the files open next to the recording give the expected English terms (audioterms.js, regex only)
     const t = clean(r.text);
-    const it = { id, t: "text", name: file.name || "تسجيل صوتي", size: file.size, label: "AUDIO", text: t.slice(0, MAX_TEXT), truncated: t.length > MAX_TEXT, audio: true, ...(r.incomplete ? { incomplete: true } : {}) };
+    const it = { id, t: "text", name: file.name || "تسجيل صوتي", size: file.size, label: "AUDIO", text: t.slice(0, MAX_TEXT), truncated: t.length > MAX_TEXT, audio: true, ...(r.incomplete ? { incomplete: true } : {}),
+      ...(r.heard ? { heard: r.heard.slice(0, MAX_TEXT) } : {}), ...(r.review && r.review.length ? { review: r.review } : {}), ...(r.checks && (r.checks.endCut || r.checks.noFinish || (r.checks.thin || []).length) ? { checks: r.checks } : {}) };
     return { ...it, prov: provenanceOf(it) };
   }
   if (isImage(file)) {

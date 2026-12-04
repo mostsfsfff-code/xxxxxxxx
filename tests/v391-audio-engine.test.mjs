@@ -137,7 +137,7 @@ test("transcribeAudio: Lite request first, terms from the title ride along, ONE 
   assert.equal(runs.length, 1); assert.equal(runs[0].models[0], "gemini-3.1-flash-lite");
   assert.match(runs[0].parts.at(-1).text, /Nephrotic/);
   assert.ok(r.text.includes("Cancellous") && saved[0].text === r.text);
-  assert.match(statuses.at(-1), /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ Lite [\d.]+ث · تصحيح طبي 5\.3ث \(1 مصطلح\)$/);
+  assert.match(statuses.at(-1), /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ [\d.]+ث · تصحيح طبي 5\.3ث \(1 مصطلح\)$/);
   assert.equal(logs.find(([t]) => t === "audio-timing")[1].gerTerms, 1);
 });
 test("transcribeAudio: Flash quota gone / GER throws → the Lite transcript is delivered, no failure, no «تصحيح طبي» in the line", async () => {

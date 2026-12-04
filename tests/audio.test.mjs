@@ -17,6 +17,10 @@ import { createAnalysis } from "../src/lib/analysis.js";
 import { readFiles, sourceParts, isAudio } from "../src/lib/docs.js";
 import { isAudioFile, mimeFor } from "../src/lib/audio-types.js";
 import * as A from "../src/lib/audio.js";
+import { __resetScheduler } from "../src/lib/audiosched.js";
+import { setTranscribeModel } from "../src/lib/transcribe-model.js";
+import { beforeEach } from "node:test";
+beforeEach(() => { __resetScheduler(); setTranscribeModel(false); });          // this file pins the Flash-Lite path
 
 installFetch();
 /* browsers have FileReader (docs.js reads text files with it); plain Node does not */
@@ -27,7 +31,7 @@ const G = (m) => `gemini:${m}`;
 const fresh = () => {
   KEY = `AIzaAUDIO${String(++seq).padStart(6, "0")}`;
   reset(); R.__resetRouter(); window.localStorage.clear(); Q.__resetQuota(); Q.__setClock(null);
-  setExtKeys({}); setEnginePrefs({ mode: "auto" });
+  setExtKeys({}); setEnginePrefs({ mode: "auto" }); setTranscribeModel(false);
 };
 const TRANSCRIPT = "HEPARINMARK-4417: the nurse checks the aPTT, the therapeutic range is sixty to eighty seconds, and the dose is adjusted by the protocol.";
 
@@ -43,7 +47,7 @@ const mk = (over = {}) => {
   const calls = { run: [], upload: [], wav: 0 };
   const cache = memCache();
   const deps = {
-    cache, lists: LISTS, uploads: true, ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }),                    // v3.91: the correction stage has its own tests (v391-audio-engine.test.mjs); here no request leaves
+    cache, lists: LISTS, uploads: true, tmodel: "", ger: async (t) => ({ text: t, n: 0, replaced: 0, ms: 0, skipped: "test" }),                    // v3.91: the correction stage has its own tests (v391-audio-engine.test.mjs); here no request leaves
     run: async (args) => { calls.run.push(args); return { text: TRANSCRIPT, model: "gemini-3.6-flash" }; },
     upload: async (a) => { calls.upload.push(a); return { fileUri: "https://g/files/abc", mimeType: a.mimeType }; },
     toWav: async () => { calls.wav++; return new Blob([bytes(2048, 3)], { type: "audio/wav" }); },
@@ -75,9 +79,9 @@ test("ONE request: the recording untouched + a one-line instruction, no thinking
   assert.equal(a.task, "audio");
   assert.equal(a.noHedge, true, "a second model racing the first would pay for the same audio twice");
   assert.deepEqual(a.spec, { levels: ["medium"], budget: 1024 }, "v3.84.2: never below medium");
-  assert.equal(a.models[0], "gemini-3.6-flash", "no gemini-3.1-flash-lite in this key's list: Flash is the best of what exists");
-  assert.equal(a.models.at(-1), "gemini-3.5-flash-lite", "v3.91: any other Lite model is the LAST resort (it loses accuracy on audio)");
-  assert.equal(a.parts.length, 2);
+  assert.deepEqual(a.models, ["gemini-3.5-flash-lite"], "v3.97: the fallback engine, alone");
+  assert.equal(a.parts.length, 4);                       // v4.00: + the description of the recording
+  assert.equal(a.parts[2].text, A.LITE_NOTE);
   assert.equal(a.parts[0].inlineData.mimeType, "audio/mp3");
   assert.equal(Buffer.from(a.parts[0].inlineData.data, "base64").length, 5000, "the file is sent as it is (no re-encoding, no cutting, no speed-up)");
   assert.equal(a.parts[1].text, A.AUDIO_USER);
@@ -159,9 +163,10 @@ test("a format Google does not list (webm / amr) is converted at once: one reque
 test("a bad key or a busy Google is NOT mistaken for a format problem (no conversion, no second request)", async () => {
   for (const e of [Object.assign(new Error("API key not valid. Please pass a valid API key."), { status: 400 }), Object.assign(new Error("quota exceeded for audio input"), { status: 429 }), Object.assign(new Error("Google is busy"), { status: 503 })]) {
     const s = mk({ run: async (a) => { s.calls.run.push(a); throw e; } });
-    await assert.rejects(() => A.transcribeAudio(rec("a.mp3", 5000, "audio/mpeg"), { apiKey: KEY, deps: s.deps }), (x) => x === e);
+    await assert.rejects(() => A.transcribeAudio(rec("a.mp3", 5000, "audio/mpeg"), { apiKey: KEY, deps: s.deps }), (x) => (e.status === 429 ? x.quotaExhausted === true : x === e));
     /* v3.88: a busy Google (429 / 503) moves the request to the next STRONGER model (≤ 3 in all); a bad key is not retried */
-    assert.equal(s.calls.run.length, e.status === 400 ? 1 : 3);
+    assert.equal(s.calls.run.length, e.status === 503 ? 3 : 1, "a quota error is not tried on other models");
+    __resetScheduler();
     assert.equal(s.calls.wav, 0);
   }
   assert.ok(A.looksLikeFormatError(Object.assign(new Error("Unsupported MIME type"), { status: 400 })));

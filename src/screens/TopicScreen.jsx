@@ -177,7 +177,7 @@ export default function TopicScreen({ topic, questions, apiKey, onNeedKey, onOpe
         <Section scaleId="topic:overview" cls="sec-teal" icon="brain" title="شرح الموضوع" sub="كل اللي ذاكرته في الموضوع ده، مترابط في مكان واحد"
           tools={shown && !busy ? <div className="sec-tools"><button type="button" className="iconbtn" onClick={makeOverview} aria-label="حدّث الشرح" title="حدّث الشرح"><Icon name="refresh" size={16} /></button></div> : null}>
           {busy && !shown && <p className="topic-muted"><span className="live" style={{ margin: 0 }}><i /><i /><i /></span> بيقرا الأسئلة والشروحات ويجمّعها…</p>}
-          {shown ? <RichText text={shown} /> : !busy && (
+          {shown ? <RichText text={shown} study live={busy} /> : !busy && (
             <div className="topic-gen">
               <p className="topic-muted">{items.length > 1 ? `اكتب شرح واحد بيربط ${items.length} حاجات ذاكرتها في الموضوع ده: الفكرة، القواعد، اللي اتكرر، ونقاط الحفظ.` : "اكتب شرح للموضوع من اللي ذاكرته."}</p>
               <button type="button" className="btn btn-teal" onClick={makeOverview}><Icon name="sparkles" size={18} /> اكتب شرح الموضوع</button>

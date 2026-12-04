@@ -195,21 +195,21 @@ test("GER: one distinct spelling = one item with every position, at most GER.max
 });
 
 /* ── 7 · the speech model with customVocabulary, and the wiring ── */
-test("transcribe-model: customVocabulary (≤ 100, own terms only), VERBATIM, language hint only when asked; the audio is the only content", async () => {
+test("transcribe-model: custom_vocabulary (≤ 100, own terms only), verbatim, language hint only when asked; the audio is the only content", async () => {
   const bodies = [];
-  const fetchImpl = async (url, o) => { bodies.push([url, JSON.parse(o.body)]); return { ok: true, text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: "نص" }] } }] }) }; };
+  const fetchImpl = async (url, o) => { bodies.push([url, JSON.parse(o.body)]); return { ok: true, text: async () => JSON.stringify({ status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "نص" }] }] }) }; };
   const parts = [{ inlineData: { mimeType: "audio/ogg", data: "AAAA" } }, { text: "ignored" }];
-  await TM.transcribeViaModel({ apiKey: "k", parts, fetchImpl, vocabulary: TM.vocabularyFor(["Cancellous", "Sesamoid"]) });
-  const cfg = bodies[0][1].generationConfig.audioTranscriptionConfig;
-  assert.equal(cfg.mode, "VERBATIM"); assert.deepEqual(cfg.customVocabulary, ["Cancellous", "Sesamoid"]); assert.ok(!("languageCodes" in cfg));
-  assert.equal(bodies[0][1].contents[0].parts.length, 1); assert.ok(/gemini-3\.5-transcribe:generateContent$/.test(bodies[0][0]));
-  assert.ok(!("diarization" in cfg) && !("wordTimestamp" in cfg), "customVocabulary cannot be combined with those");
-  await TM.transcribeViaModel({ apiKey: "k", parts, fetchImpl, languageCodes: ["ar-EG"] });
-  assert.deepEqual(bodies[1][1].generationConfig.audioTranscriptionConfig, { mode: "VERBATIM", languageCodes: ["ar-EG"] });
+  await TM.transcribeViaModel({ apiKey: "k", parts, fetchImpl, useFiles: false, vocabulary: TM.vocabularyFor(["Cancellous", "Sesamoid"]) });
+  const cfg = bodies[0][1].generation_config.transcription_config;
+  assert.deepEqual(cfg, { mode: { type: "verbatim" }, custom_vocabulary: ["Cancellous", "Sesamoid"] });
+  assert.equal(bodies[0][1].input.length, 1); assert.match(bodies[0][0], /\/v1beta\/interactions$/);
+  assert.ok(!/diarization|timestamp/i.test(JSON.stringify(bodies[0][1])), "custom_vocabulary cannot be combined with those");
+  await TM.transcribeViaModel({ apiKey: "k", parts, fetchImpl, useFiles: false, languageCodes: ["ar-EG"] });
+  assert.deepEqual(bodies[1][1].generation_config.transcription_config, { mode: { type: "verbatim" }, language_codes: ["ar-EG"] });
   assert.equal(new Set(TM.vocabularyFor(["duodenum", "Duodenum"]).map((x) => x.toLowerCase())).size, TM.vocabularyFor(["duodenum", "Duodenum"]).length);
 });
-test("the speech model stays OFF by default, and audio.js hands it the vocabulary of the student's files", async () => {
-  TM.__resetTranscribeModel(); assert.equal(TM.getTranscribeModel(), "");
+test("the speech model is ON by default (v3.97), and audio.js hands it the vocabulary of the student's files", async () => {
+  TM.__resetTranscribeModel(); assert.equal(TM.getTranscribeModel(), "gemini-3.5-transcribe");
   let seen = null;
   const TXT = "المريض عنده مشكلة وبعدين " + Array.from({ length: 40 }, (_, i) => `جملة رقم ${i} عن المريض والدواء`).join(" ");
   const deps = { cache: { get: async () => null, set: async () => {} }, uploads: false, log() {}, tmodel: "gemini-3.5-transcribe", lists: () => ({ fast: ["gemini-3.1-flash-lite"], pro: ["gemini-3.6-flash"] }),

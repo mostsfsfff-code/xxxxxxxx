@@ -138,6 +138,9 @@ const HEADINGS = {
     vary: "## 🔁 لو السؤال اتغيّر",
     compare: "## 📊 مقارنة سريعة",
     map: "## 🗺️ خريطة المفهوم",
+    flow: "## 🔀 المسار خطوة بخطوة",
+    timeline: "## ⏱️ التسلسل الزمني",
+    chart: "## 📈 الأرقام بالمقارنة",
     memo: "## 🗣️ English عشان تحفظه",
   },
   en: {
@@ -150,6 +153,9 @@ const HEADINGS = {
     vary: "## 🔁 If the question changed",
     compare: "## 📊 Quick comparison",
     map: "## 🗺️ Concept map",
+    flow: "## 🔀 Pathway",
+    timeline: "## ⏱️ Timeline",
+    chart: "## 📈 The numbers compared",
     memo: "## 🗣️ English to memorize",
   },
 };
@@ -205,7 +211,7 @@ const LAYOUT = `The text is displayed by a custom renderer, so follow this layou
 
 /* v3.92 · the ONE optional visual of «التفصيص» (a table or a map). The bar leans a little towards writing it when a real comparison / classification exists; the app drops anything smaller than the
    code-side gate (lib/visual.js). It replaces prose, so it costs no more output than the lines it condenses. */
-export const VISUAL_RULE = `EMPTY unless the item really compares or classifies. Then ONE of: (a) a Markdown table (header + 2 to 6 rows, at most 4 columns, cells at most 6 words, first column = what is compared) for 2 or more options, drugs, diseases or findings compared on 2 or more attributes; (b) "MAP: Topic" then "- branch" lines with optional "  - leaf" lines (3 to 6 branches, at most 4 leaves) for a classification, causes, stages or categories. When a clear comparison or classification exists, write it rather than leave it empty; for a plain one-fact question leave it empty. It replaces prose: never repeat it in the other parts.`;
+export const VISUAL_RULE = `EMPTY unless a picture truly helps. Then ONE by content: comparison → Markdown table (max 4 columns, short cells); classification → "MAP: Topic", "- branch", "  - leaf"; mechanism or decision → "FLOW: Title", "- step" in order, a final fork "- ? question" then "  - Yes: result"; stages in time → "TIMELINE: Title", "- when | event"; numbers stated in the item → "CHART: Title", "- label | number unit". When one clearly fits, write it rather than leave it empty; for a plain one-fact question leave it empty. It replaces prose: never repeat it or drop a detail.`;
 
 /* the part that changes with the student's chips / notes goes LAST, so the long static head stays cacheable */
 function styleTail(chipIds, extra, profile) {

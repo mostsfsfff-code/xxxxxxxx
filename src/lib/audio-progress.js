@@ -26,11 +26,11 @@ export const packedMessage = (before, after) => `تم ضغط الصوت من ${m
    request (null / absent = the stage was skipped: it is not mentioned) and `gerN` how many terms it restored; «إعادات N» only when a piece really moved to another model.
    Called with the old three numbers only (no `lite`, no `ger`) it prints the old line, unchanged. */
 const secsText = (ms) => { const s = Math.max(0, ms) / 1000; return s < 10 ? s.toFixed(1) : String(Math.round(s)); };
-export const timingLine = ({ pack = 0, transcribe = 0, retries = 0, lite, ger, gerN = 0 } = {}) => {
+export const timingLine = ({ pack = 0, transcribe = 0, retries = 0, lite, ger, gerN = 0, neutral = false } = {}) => {
   if (lite === undefined && ger === undefined) return `ضغط ${secsText(pack)}ث · تفريغ ${secsText(transcribe)}ث · إعادات ${retries | 0}`;
   return [
     `ضغط ${secsText(pack)}ث`,
-    `تفريغ ${lite === false ? "Flash" : "Lite"} ${secsText(transcribe)}ث`,
+    neutral ? `تفريغ ${secsText(transcribe)}ث` : `تفريغ ${lite === false ? "Flash" : "Lite"} ${secsText(transcribe)}ث`,
     typeof ger === "number" ? `تصحيح طبي ${secsText(ger)}ث (${gerN | 0} مصطلح)` : "",
     (retries | 0) > 0 ? `إعادات ${retries | 0}` : "",
   ].filter(Boolean).join(" · ");

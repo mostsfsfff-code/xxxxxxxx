@@ -132,7 +132,7 @@ function makeIndex(dict) {
   return { entries, aliasMap, byLen };
 }
 /* v3.96 · Arabic loanwords the lecturer says as Arabic: they stay in Arabic letters, whatever English word they sound like */
-const LOAN = new Set("كالسيوم فيتامين هرمون بروتين هيدروجين اكسجين كربون فوسفور فسفور فوسفات فوسفيت صوديوم بوتاسيوم ماغنسيوم انزيم جلوكوز دكتور كيلو جرام لتر متر".split(" "));
+export const LOAN = new Set("كالسيوم فيتامين هرمون بروتين هيدروجين اكسجين كربون فوسفور فسفور فوسفات فوسفيت صوديوم بوتاسيوم ماغنسيوم انزيم جلوكوز دكتور كيلو جرام لتر متر".split(" "));
 const isLoan = (n) => LOAN.has(n.replace(/^(?:وبال|وال|فال|بال|كال|لل|ال|و|ب|ف|ل)(?=.{3})/, "").replace(/(?:ات|يه|ه)$/, "")) || LOAN.has(n.replace(/^(?:وبال|وال|فال|بال|كال|لل|ال|و|ب|ف|ل)(?=.{3})/, ""));
 
 /* v3.96 · the lecture's OWN vocabulary: telling English words this very transcript already wrote in Latin letters (any specialty, no dictionary needed).

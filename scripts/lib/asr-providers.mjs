@@ -34,7 +34,7 @@ const staged = (engine) => async (o) => {
 
 export const PROVIDERS = {
   /* the app's real engine (transcribeAudio: chunking, fail-over, loop guard, local correction, GER); only the packing is done by ffmpeg instead of WebCodecs */
-  app: async ({ audio, context, prep, chunking, tmodel = "", liteModels, liteContext }) => {
+  app: async ({ audio, context, prep, chunking, tmodel = "", liteModels, liteContext, english = "off" }) => {
     const [apiKey] = need("GEMINI_API_KEY");
     const pieces = [], blobs = new Map(), used = new Set();                       // what each piece heard, for the verification experiment
     let packed;
@@ -57,8 +57,8 @@ export const PROVIDERS = {
       },
     };
     const file = Object.assign(blobOf(audio, "audio/mpeg"), { name: basename(audio) });
-    const r = await transcribeAudio(file, { apiKey, deps, context });
-    return { text: r.text, stages: r.timing, incomplete: !!r.incomplete, model: tmodel || [...used].join(" + "), pieces: pieces.sort((a, b) => a.from - b.from), cost: tmodel ? null : appCost(packed.secs, r.text) };
+    const r = await transcribeAudio(file, { apiKey, deps, context, english });
+    return { text: r.text, stages: r.timing, incomplete: !!r.incomplete, model: tmodel || [...used].join(" + "), english: r.english, pieces: pieces.sort((a, b) => a.from - b.from), cost: tmodel ? null : appCost(packed.secs, r.text) };
   },
 
   /* the app's Flash-Lite path with ONE Lite engine, so the two can be compared on the same lecture (the report names every model that actually answered) */

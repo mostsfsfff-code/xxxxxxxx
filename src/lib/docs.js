@@ -207,16 +207,22 @@ export async function readLink(url, opts = {}) {
   return { ...it, prov: provenanceOf(it) };
 }
 
+/* v4.02 · the second hearing for the English words of a recording: "lite" (default) · "flash" (a stronger model, a small free quota) · "off".
+   Set with localStorage "clinix:audio:english". */
+export const englishMode = () => {
+  try { const v = window.localStorage.getItem("clinix:audio:english"); return v === "off" || v === "flash" ? v : "lite"; } catch (e) { return "lite"; }
+};
+
 /* ── one file → one item (throws a readable message) ── */
 export async function readItem(file, opts = {}) {
   const id = uid();
   /* v3.41 · a recording is heard ONCE and becomes a plain text item: every later request (analysis, chat, exam) carries text, never the audio (lib/audio.js) */
   if (isAudio(file)) {
     const { transcribeAudio } = await import("./audio.js");
-    const r = await transcribeAudio(file, { apiKey: opts.apiKey, signal: opts.signal, onStatus: opts.onStatus, onProgress: opts.onProgress, context: { title: file.name || "", items: opts.contextItems || [] } });      // v3.91: the files open next to the recording give the expected English terms (audioterms.js, regex only)
+    const r = await transcribeAudio(file, { apiKey: opts.apiKey, signal: opts.signal, onStatus: opts.onStatus, onProgress: opts.onProgress, context: { title: file.name || "", items: opts.contextItems || [] }, english: englishMode(), reuse: false });      // v3.91: the files open next to the recording give the expected English terms (audioterms.js, regex only)
     const t = clean(r.text);
     const it = { id, t: "text", name: file.name || "تسجيل صوتي", size: file.size, label: "AUDIO", text: t.slice(0, MAX_TEXT), truncated: t.length > MAX_TEXT, audio: true, ...(r.incomplete ? { incomplete: true } : {}),
-      ...(r.heard ? { heard: r.heard.slice(0, MAX_TEXT) } : {}), ...(r.review && r.review.length ? { review: r.review } : {}), ...(r.checks && (r.checks.endCut || r.checks.noFinish || (r.checks.thin || []).length) ? { checks: r.checks } : {}) };
+      ...(r.heard ? { heard: r.heard.slice(0, MAX_TEXT) } : {}), ...(r.review && r.review.length ? { review: r.review } : {}), ...(r.checks && (r.checks.endCut || r.checks.noFinish || (r.checks.thin || []).length || r.checks.englishMissed || r.checks.englishAdded) ? { checks: r.checks } : {}) };
     return { ...it, prov: provenanceOf(it) };
   }
   if (isImage(file)) {

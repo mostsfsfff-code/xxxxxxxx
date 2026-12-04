@@ -1,7 +1,7 @@
 /* ASR benchmark on real lectures with human-reviewed references.  See benchmarks/asr/README.md.
 
      npm run asr:eval -- --manifest benchmarks/asr/manifest.json --engines app,gemini-transcribe [--limit-secs 180] [--prep raw|dsp|denoise|dsp+denoise]
-         [--chunk-secs 300] [--overlap-secs 2] [--no-vad] [--no-lite-context] [--hyp name=dir] [--verify] [--out asr-results]
+         [--chunk-secs 300] [--overlap-secs 2] [--no-vad] [--no-lite-context] [--english off|lite|flash] [--hyp name=dir] [--verify] [--out asr-results]
    Keys (only the engines you ask for): GEMINI_API_KEY · OPENAI_API_KEY · ELEVENLABS_API_KEY · AZURE_SPEECH_ENDPOINT + AZURE_SPEECH_KEY.
    The audio is sent to each provider you name. */
 import { readFileSync, mkdirSync } from "node:fs";
@@ -52,9 +52,9 @@ for (const l of lectures) {
     const row = { lecture: l.id, kind: l.kind, engine: name, secs, sample: !!limit };
     const t0 = Date.now();
     try {
-      const r = await engine({ id: l.id, audio, terms, context, prep: arg("prep"), chunking, liteContext: !flag("no-lite-context") });
+      const r = await engine({ id: l.id, audio, terms, context, prep: arg("prep"), chunking, liteContext: !flag("no-lite-context"), english: arg("english", "off") });
       row.wallSecs = r.offline ? null : (Date.now() - t0) / 1000;      // includes this machine's ffmpeg pre-processing (stages: prepMs / requestMs)
-      row.model = r.model; row.stages = r.stages || null; row.incomplete = !!r.incomplete;
+      row.model = r.model; row.english = r.english; row.stages = r.stages || null; row.incomplete = !!r.incomplete;
       row.costUsd = r.cost ?? (PRICE[name] ? (PRICE[name] * secs) / 60 : null);
       row.scores = score(reference, r.text, { terms: gold });
       if (r.lowConfidence) row.lowConfidence = r.lowConfidence;

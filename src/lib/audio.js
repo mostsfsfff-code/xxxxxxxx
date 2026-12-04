@@ -29,7 +29,7 @@
 
 import { runOnce, getModelLists, isTransient } from "./gemini.js";
 import { tierOf } from "./router.js";
-import { orderForTask, noteQuotaError } from "./quota.js";
+import { orderForTask, noteQuotaError, noteSend, gerModels } from "./quota.js";
 import { uploadToGoogle, FILES_ENABLED, looksLikeFileError, recallUpload, rememberUpload, forgetUpload } from "./gfiles.js";
 import { store } from "./storage.js";
 import { AUDIO_MIME, isAudioFile, mimeFor } from "./audio-types.js";
@@ -43,6 +43,7 @@ import { normalizeSpelling, reviewSpans, endLooksCut, thinPieces } from "./audio
 import { verifyByEar, verifyOn, VERIFY } from "./audioverify.js";
 import { createGlossary, glossaryNote, latinDensity, contextTerms, termsNote, vocabularyTerms, extractPhrases } from "./audioterms.js";
 import { gerCorrect } from "./audioger.js";
+import { hearEnglish, ENGLISH, ENGLISH_SYSTEM } from "./audioenglish.js";
 import { audioModelOrder, liteAudioModels, TRANSCRIBE_MODEL } from "./models.js";
 import { audioScheduler, redact, classifyError, SCHED } from "./audiosched.js";
 import { GATEWAY_URL } from "./config.js";
@@ -104,6 +105,13 @@ export async function fingerprint(file) {
 /* ── remembered transcripts (IndexedDB through the app's store; the newest 30) ── */
 const IDX = "clinix:audio:idx";
 export const audioCache = {
+  /* v4.03 · every remembered transcript, gone (the lessons the student saved keep their own text: they are not touched) */
+  async clear() {
+    try {
+      for (const fp of (await store.get(IDX)) || []) { try { await store.del(`clinix:audio:${fp}`); } catch (e) { /* ignore */ } }
+      await store.del(IDX);
+    } catch (e) { /* a storage problem never reaches the student */ }
+  },
   async get(fp) { try { const r = await store.get(`clinix:audio:${fp}`); return r && typeof r.text === "string" ? r : null; } catch (e) { return null; } },
   async set(fp, rec) {
     try {
@@ -219,7 +227,7 @@ export function nextStronger(list, tried) {
    v3.84.8 · `onProgress({ stage, pct, stagePct, label, detail })` reports ONE honest bar for the whole job (audio-progress.js):
    packing → uploading → processing (Google: PROCESSING → ACTIVE) → transcribing → ready. 100 % exists only at «ready». `onStatus(label)` keeps working as before.
    One AbortSignal stops every stage: the compression loop, the upload (XHR abort), the ACTIVE polling and the transcription request. */
-export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {}, onProgress = () => {}, context = null, terms: termsIn = null, deps = {} } = {}) {
+export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {}, onProgress = () => {}, context = null, terms: termsIn = null, english = "off", reuse = true, deps = {} } = {}) {
   const d = { run: runOnce, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, recall: recallUpload, remember: rememberUpload, forget: forgetUpload, log: debugLog, parts: partsStore, sched: audioScheduler, viaModel: transcribeViaModel, ger: gerCorrect, verify: verifyOn(), ...deps };
   const keyCount = () => { try { return d.keyCount === undefined ? keysOf("gemini").length : d.keyCount; } catch (e) { return 0; } };
   const aborted = () => { if (signal && signal.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
@@ -243,7 +251,13 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
 
   const fp = await fingerprint(file);
   aborted();
-  const hit = await d.cache.get(fp);
+  /* v4.02 · "lite" / "flash": every piece is heard a second time for its English (audioenglish.js).  Its transcript is remembered apart, so a recording transcribed
+     before this existed is heard again instead of returning the old text. */
+  const enMode = english === "lite" || english === "flash" ? english : "off";
+  const cacheKey = enMode === "off" ? fp : `${fp}:en`;
+  /* v4.03 · reuse = false (the app): a recording added again is heard again; what older versions remembered is deleted */
+  if (!reuse && d.cache.clear) await d.cache.clear();
+  const hit = reuse ? await d.cache.get(cacheKey) : null;
   if (hit) {
     prog.ready("الصوت ده اتفرّغ قبل كده، بنجيبه من الذاكرة (من غير توكنز) ✓");
     let extra = {}, text = hit.text;
@@ -457,6 +471,40 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     return runGuarded({ parts, secs: realSecs || secs, sig: signal, onChars: (n) => prog.transcribing(n, expectedChars) });
   };
 
+  /* v4.02 · the second hearing of one piece.  It can only improve: no room, a refusal or an unreadable answer keeps the draft, and is counted. */
+  const en = { done: 0, missed: 0, changed: 0, added: 0, rejected: 0 };
+  const englishPass = async ({ blob, mime, text, secs: pieceSecs, sig, tag = "" }) => {
+    const keep = { text, edits: [] };
+    if (enMode === "off" || !text || text.split(/\s+/).length < ENGLISH.minWords) return keep;
+    if (!blob || blob.size > ENGLISH.maxBytes) { en.missed++; d.log("audio-english", { tag, skipped: "too-big" }); return keep; }
+    const lists = d.lists(apiKey), all = [...new Set([...(lists.fast || []), ...(lists.pro || [])])];
+    let models = [...new Set([...(enMode === "flash" ? gerModels(apiKey, all) : []), ...(d.liteModels || liteAudioModels(all))])];
+    const keys = [...new Set([apiKey, ...(() => { try { return d.keys ? d.keys() : keysOf("gemini"); } catch (e) { return []; } })()])].filter(Boolean);
+    const audio = { inlineData: { mimeType: mime, data: await readB64(blob) } };
+    for (let attemptNo = 0; attemptNo < 3 && models.length; attemptNo++) {
+      const options = models.flatMap((model) => keys.map((key) => ({ key, model, tokens: d.sched.estimate(model, pieceSecs, text.length + ENGLISH_SYSTEM.length), clamp: true })));
+      const ticket = await d.sched.acquire(options, { signal: sig, maxWaitMs: d.maxWaitMs === undefined ? 2 * SCHED.maxWaitMs : d.maxWaitMs });
+      if (!ticket) break;
+      try { noteSend(ticket.key, ticket.model); } catch (e) { /* books only */ }
+      try {
+        const r = await (d.english || hearEnglish)({ apiKey: ticket.key, model: ticket.model, audio, draft: text, terms, signal: sig });
+        ticket.ok({ promptTokens: r.usage && r.usage.promptTokenCount, secs: pieceSecs });
+        const added = r.edits.filter((x) => x.why === "english-added").length;
+        en.done++; en.added += added; en.changed += r.edits.length - added; en.rejected += Object.values(r.rejected || {}).reduce((a, b) => a + b, 0);
+        d.log("audio-english", { tag, model: ticket.model, changed: r.edits.length - added, added, rejected: r.rejected });
+        return { text: r.text, edits: r.edits };
+      } catch (e) {
+        ticket.fail();
+        if ((e && e.name === "AbortError") || (sig && sig.aborted)) throw e;
+        const kind = d.sched.trip(ticket.key, ticket.model, e);
+        d.log("audio-english", { tag, model: ticket.model, failed: kind, detail: redact((e && e.message) || e, [apiKey, ...keys]).slice(0, 100) });
+        models = models.filter((m) => m !== ticket.model);
+      }
+    }
+    en.missed++;
+    return keep;
+  };
+
   const attempt = async (blob, mime, via) => {
     let parts = await partsFor(blob, mime);
     let raw;
@@ -469,7 +517,9 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
         raw = await call(parts);
       } else throw e;
     }
-    return { raw, via };
+    const heardText = cleanTranscript(raw);
+    const second = await englishPass({ blob, mime, text: hasSpeech(heardText) ? heardText : "", secs: realSecs || secs, sig: signal });
+    return { raw, via, ...(second.edits.length ? { fixed: second.text, fixes: second.edits } : {}) };
   };
 
   /* v3.87 · a recording longer than 12 min arrives from packAudio already cut (inside pauses, or with a 2 s overlap): the pieces are sent INLINE, 3–4 at a time, and glued in time order.
@@ -494,7 +544,11 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     let writing = Promise.resolve();
     const piece = async (c, i) => {
       const was = saved[idOf(c, i)];
-      if (was && typeof was.text === "string") { heardSoFar[i] = was.text; fracs[i] = 1; prog.chunks(fracs, stats.retries); return { text: was.text, model: was.model || "" }; }
+      if (was && typeof was.text === "string") {
+        heardSoFar[i] = was.text; fracs[i] = 1; prog.chunks(fracs, stats.retries);
+        const second = was.fixed !== undefined ? { text: was.fixed, edits: was.fixes || [] } : await englishPass({ blob: c.blob, mime: "audio/ogg", text: was.text, secs: Math.max(1, c.to - c.from), sig: ctrl.signal, tag: `chunk ${i + 1}/${n}` });
+        return { text: was.text, fixed: second.text, fixes: second.edits, model: was.model || "" };
+      }
       const csecs = Math.max(1, c.to - c.from), expected = Math.round(csecs * 14);
       const t0 = Date.now(), r0 = stats.retries, meta = {};
       const parts = await partsOf(c.blob), note = glossaryNote(glossary.top(40)), tail = i > 0 && heardSoFar[i - 1] ? lastWords(heardSoFar[i - 1]) : "";
@@ -507,21 +561,24 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       if (!meta.incomplete && text) { saved[idOf(c, i)] = { text, model: meta.model || "" }; writing = writing.then(() => d.parts.set(fp, { ...saved })); await writing; }
       const dn = latinDensity(text);
       d.log("audio-chunk-time", { piece: i + 1, of: n, audioSecs: Math.round(csecs), ms: Date.now() - t0, model: meta.model || "?", attempts: meta.attempts || 0, retriesSoFar: stats.retries - r0, latinDensity: Math.round(dn.density * 100) / 100, glossary: !!note });
-      return { text, model: meta.model || "" };
+      const missedBefore = en.missed;
+      const second = await englishPass({ blob: c.blob, mime: "audio/ogg", text, secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}` });
+      if (enMode !== "off" && !meta.incomplete && text && en.missed === missedBefore) { saved[idOf(c, i)] = { text, model: meta.model || "", fixed: second.text, fixes: second.edits }; writing = writing.then(() => d.parts.set(fp, { ...saved })); await writing; }
+      return { text, fixed: second.text, fixes: second.edits, model: meta.model || "" };
     };
     /* several in flight: the scheduler keeps the per-minute allowances, so the pool only bounds memory and connections.  An empty allowance does not abort the pieces already running */
     const width = Math.min(n, CHUNK.parallelMax, Math.max(6, parallelFor(n, keyCount())));
     const done = await mapPool(chunks, width, async (c, i) => {
-      try { const r = await piece(c, i); glossary.add(r.text); return r.text; }
-      catch (e) { if (!(e && e.quotaExhausted)) throw e; missed.push(e); return ""; }
+      try { const r = await piece(c, i); glossary.add(r.fixed === undefined ? r.text : r.fixed); return r; }
+      catch (e) { if (!(e && e.quotaExhausted)) throw e; missed.push(e); return { text: "" }; }
     }, ctrl, { staggerMs: d.staggerMs === undefined ? 300 : d.staggerMs });
     if (missed.length) {
       const have = n - missed.length;
       throw Object.assign(new Error(`${missed[0].message}${have ? ` اتفرّغ ${have} من ${n} أجزاء ومحفوظين: ارفع نفس الملف تاني بعدها يكمّل الباقي بس.` : ""}`), { status: 429, quotaExhausted: true });
     }
     /* v3.91 · no second audio pass here any more: an Arabized English term is restored afterwards, in TEXT, by ONE Flash request for the whole lecture (audioger.js) */
-    const texts = done;
-    return { raw: stitchChunks(texts, chunks.slice(1).map((c) => c.overlapBefore || 0)), via: "packed-chunks", pieces: chunks.map((c, i) => ({ from: c.from, to: c.to, blob: c.blob, text: texts[i] || "" })) };
+    const texts = done.map((r) => r.text), overlaps = chunks.slice(1).map((c) => c.overlapBefore || 0), fixes = done.flatMap((r) => r.fixes || []);
+    return { raw: stitchChunks(texts, overlaps), ...(fixes.length ? { fixed: stitchChunks(done.map((r) => (r.fixed === undefined ? r.text : r.fixed)), overlaps), fixes } : {}), via: "packed-chunks", pieces: chunks.map((c, i) => ({ from: c.from, to: c.to, blob: c.blob, text: texts[i] || "" })) };
   };
 
   /* v3.42 · the upload is the slow part: shrink to 16 kHz mono Opus first (null = send the original as before). v3.84.8: the outcome (sizes or the reason for the fallback) goes to the debug log */
@@ -559,8 +616,9 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
 
   /* v3.91 · GER: ONE text request on Flash restores the English medical terms the Lite model wrote in Arabic letters. Any problem (quota, error, refusal, timeout) → the Lite text goes on, silently. */
   /* v3.96 · `heard` stays as the model wrote it; `text` gets the spelling pass (and then GER) with every change listed */
-  let text = heard, ger = null, edits = [];
-  try { const s = normalizeSpelling(heard, { terms }); if (hasSpeech(s.text)) { text = s.text; edits = s.edits; } } catch (e) { d.log("audio-norm", { failed: String((e && e.message) || e).slice(0, 100) }); }
+  const base = res.fixed ? cleanTranscript(res.fixed) : heard;                // v4.02: with the English of the second hearing
+  let text = base, ger = null, edits = [...(res.fixes || [])];
+  try { const s = normalizeSpelling(base, { terms }); if (hasSpeech(s.text)) { text = s.text; edits = edits.concat(s.edits); } } catch (e) { d.log("audio-norm", { failed: String((e && e.message) || e).slice(0, 100) }); }
   aborted();
   if (typeof d.ger === "function") {
     prog.stage("transcribing", 0.99, "جاري التصحيح الطبي للمصطلحات…", "");
@@ -572,6 +630,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   }
   const gerRan = !!(ger && !ger.skipped);
 
+  text = text.replace(/\b([A-Za-z][A-Za-z0-9' -]{1,60}?) \(\1\)/gi, "$1");        // v4.02: «Calcitonin (Calcitonin)» (a gloss whose Arabic half was replaced) is one word
   /* v3.96 · what text alone can tell: places to check by ear, and signs that something is missing */
   let review = [], checks = { endCut: "", thin: [], noFinish: stats.noFinish };
   try {
@@ -592,13 +651,17 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     } catch (e) { if (e && e.name === "AbortError") throw e; d.log("audio-verify", { failed: String((e && e.message) || e).slice(0, 100) }); }
   }
 
+  if (enMode !== "off") {
+    const addedWords = (res.fixes || []).filter((x) => x.why === "english-added").map((x) => x.to);
+    checks = { ...checks, ...(en.missed ? { englishMissed: en.missed } : {}), ...(addedWords.length ? { englishAdded: addedWords.slice(0, 40) } : {}) };
+  }
   const extra = { ...(text !== heard ? { heard } : {}), edits, review, checks };
   const rec = { text, ...extra, via: res.via, at: Date.now() };
   const incomplete = stats.incomplete > 0;
-  if (!incomplete) { await d.cache.set(fp, rec); await d.parts.del(fp); }                                      // the corrected text is what is remembered; a cut-off one is not, so adding the file again hears it again
+  if (!incomplete) { if (reuse && !en.missed) await d.cache.set(cacheKey, rec); await d.parts.del(fp); }                                      // the corrected text is what is remembered; a cut-off one is not, so adding the file again hears it again
   const usedModels = [...stats.used], lite = usedModels.length > 0 && usedModels.every((m) => tierOf(m) === "weak");
   const times = { pack: packed ? packMs : 0, transcribe: transcribeMs, retries: stats.retries, lite, ...(gerRan ? { ger: ger.ms, gerN: ger.n } : {}) };
   d.log("audio-timing", { route: stats.route, ...times, via: res.via, packMs: times.pack, transcribeMs, models: usedModels, terms: terms.length, ...(ger ? { gerMs: ger.ms, gerTerms: ger.n, gerReplaced: ger.replaced || 0, gerModel: ger.model || null, ...(ger.skipped ? { gerSkipped: ger.skipped } : {}) } : {}) });
   prog.ready(incomplete ? `التفريغ ناقص: ${stats.incomplete} جزء وقف قبل آخره` : `الصوت جاهز ✓ · ${timingLine({ ...times, neutral: true })}`);
-  return { text, ...extra, route: stats.route, ...(incomplete ? { incomplete: true } : {}), cached: false, via: res.via, timing: times, ger: ger ? { ran: gerRan, n: ger.n || 0, ms: ger.ms || 0, skipped: ger.skipped || null } : null };
+  return { text, ...extra, ...(enMode !== "off" ? { english: { ...en } } : {}), route: stats.route, ...(incomplete ? { incomplete: true } : {}), cached: false, via: res.via, timing: times, ger: ger ? { ran: gerRan, n: ger.n || 0, ms: ger.ms || 0, skipped: ger.skipped || null } : null };
 }

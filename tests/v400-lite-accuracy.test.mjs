@@ -7,6 +7,7 @@ import * as A from "../src/lib/audio.js";
 import * as M from "../src/lib/models.js";
 import * as Q from "../src/lib/quota.js";
 import * as R from "../src/lib/router.js";
+import { readFiles } from "../src/lib/docs.js";
 
 const L31 = "gemini-3.1-flash-lite", L35 = "gemini-3.5-flash-lite";
 const BOTH = [L35, L31, "gemini-3.6-flash"];
@@ -97,4 +98,25 @@ test("thinking and temperature are unchanged: medium, no temperature set by the 
   await e.go();
   assert.deepEqual(e.calls[0].spec, { levels: ["medium"], budget: 1024 });
   assert.equal(e.calls[0].temperature, undefined);
+});
+
+/* v4.01 · the files picked TOGETHER with a recording reach its transcription, whatever the picking order */
+test("a recording picked BEFORE its notes still gets their terms; the items keep the picked order", async () => {
+  const e = env();                                                                     // resets the books
+  const sent = [], real = globalThis.fetch;
+  globalThis.fetch = async (u, o = {}) => {
+    sent.push(String(o.body || ""));
+    const body = JSON.stringify({ candidates: [{ content: { parts: [{ text: TXT }] }, finishReason: "STOP" }] });
+    return String(u).includes("stream") ? new Response(`data: ${body}\n\n`, { headers: { "content-type": "text/event-stream" } }) : new Response(body);
+  };
+  const audio = new File([new Uint8Array(5000).map((_, i) => (i * 29 + 3) & 255)], "lecture.mp3", { type: "audio/mpeg" });
+  const notes = new File(["Autoclave sterilization. The Autoclave destroys Clostridium spores. Autoclave and Clostridium."], "notes.txt", { type: "text/plain" });
+  globalThis.FileReader = class { readAsText(f) { f.text().then((t) => { this.result = t; this.onload(); }); } };      // node has no FileReader
+  try {
+    const { items, errors } = await readFiles([audio, notes], [], { apiKey: e.key });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(items.map((x) => x.name), ["lecture.mp3", "notes.txt"]);
+  } finally { globalThis.fetch = real; delete globalThis.FileReader; }
+  const asked = sent.find((b) => /About this recording/.test(b));
+  assert.match(asked, /Words likely to be spoken/); assert.match(asked, /Autoclave/);
 });

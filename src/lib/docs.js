@@ -244,12 +244,18 @@ export async function readItem(file, opts = {}) {
 export async function readFiles(files, current = [], opts = {}) {
   const items = [...current];
   const errors = [];
-  for (const f of [...files]) {
+  const list = [...files], added = [];
+  /* v4.01 · recordings are read LAST, so the slides / notes picked together with them give their terms to the transcription whatever the picking order.
+     The items keep the picked order.  (When the batch does not fit under MAX_ITEMS the picked order decides what is left out, as before.) */
+  const order = list.map((f, i) => ({ f, i }));
+  if (current.length + list.length <= MAX_ITEMS) order.sort((a, b) => Number(isAudio(a.f)) - Number(isAudio(b.f)) || a.i - b.i);
+  for (const { f, i } of order) {
     if (items.length >= MAX_ITEMS) { errors.push(`الحد الأقصى ${MAX_ITEMS} ملفات في المرة.`); break; }
     if (opts.signal && opts.signal.aborted) break;
-    try { items.push(await readItem(f, { ...opts, contextItems: items })); }
+    try { const it = await readItem(f, { ...opts, contextItems: [...items] }); items.push(it); added.push({ it, i }); }
     catch (e) { if (e && e.name === "AbortError") break; errors.push(`${f.name || "ملف"}: ${e.message}`); }     // v3.84.8: the student's cancel is not an error message
   }
+  items.splice(current.length, added.length, ...added.sort((a, b) => a.i - b.i).map((x) => x.it));
   const over = totalBytes(items) > MAX_TOTAL;
   if (over) errors.push(`الحجم الكلي كبير (${mb(totalBytes(items))} ميجا) والحد ${mb(MAX_TOTAL)} ميجا. شيل ملف أو اتنين.`);
   return { items: over ? current : items, errors };

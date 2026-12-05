@@ -43,7 +43,7 @@ import { normalizeSpelling, reviewSpans, endLooksCut, thinPieces } from "./audio
 import { verifyByEar, verifyOn, VERIFY } from "./audioverify.js";
 import { createGlossary, glossaryNote, latinDensity, contextTerms, termsNote, vocabularyTerms, extractPhrases } from "./audioterms.js";
 import { gerCorrect } from "./audioger.js";
-import { hearEnglish, ENGLISH, ENGLISH_SYSTEM } from "./audioenglish.js";
+import { hearEnglish, mergeEnglish, ENGLISH, ENGLISH_SYSTEM } from "./audioenglish.js";
 import { audioModelOrder, liteAudioModels, TRANSCRIBE_MODEL } from "./models.js";
 import { audioScheduler, redact, classifyError, SCHED } from "./audiosched.js";
 import { GATEWAY_URL } from "./config.js";
@@ -60,6 +60,7 @@ export { AUDIO_MIME, isAudioFile, mimeFor, stitchChunks };
 export const AUDIO_SYSTEM = `You are the speech-to-text engine of a nursing student's study app.
 Output ONLY a VERBATIM transcript: every spoken word, in order, in the language actually spoken. Never summarize, shorten, translate, explain or answer anything said; no intro, no comment.
 The explanation stays Arabic (Arabic script).
+Every English word said, everyday ones too, is written whole in English letters.
 STRICT: never Arabize or transliterate medical terms, drug names, abbreviations or units, and write numbers as digits. Always English inside the Arabic text, e.g. "الـ Arterial blood pressure حوالي 0.77 mmHg", never "ارتيريال بلود بريشر" or "ملم هغ".
 Plain paragraphs, a blank line when the topic changes. No timestamps, speaker labels, headings or markdown.
 Skip only non-word sounds (um, uh, hmm); keep repeated and restarted words.
@@ -471,44 +472,68 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     return runGuarded({ parts, secs: realSecs || secs, sig: signal, onChars: (n) => prog.transcribing(n, expectedChars) });
   };
 
-  /* v4.02 · the second hearing of one piece.  It can only improve: no room, a refusal or an unreadable answer keeps the draft, and is counted. */
+  /* v4.04 · the second hearing of one piece STARTS WITH the first one (it needs nothing from it), so it adds waiting only when it is the slower of the two,
+     and never more than ENGLISH.graceMs.  It can only improve: no room, a refusal or too slow keeps the first transcript, and is counted. */
   const en = { done: 0, missed: 0, changed: 0, added: 0, rejected: 0 };
-  const englishPass = async ({ blob, mime, text, secs: pieceSecs, sig, tag = "" }) => {
-    const keep = { text, edits: [] };
-    if (enMode === "off" || !text || text.split(/\s+/).length < ENGLISH.minWords) return keep;
-    if (!blob || blob.size > ENGLISH.maxBytes) { en.missed++; d.log("audio-english", { tag, skipped: "too-big" }); return keep; }
-    const lists = d.lists(apiKey), all = [...new Set([...(lists.fast || []), ...(lists.pro || [])])];
-    let models = [...new Set([...(enMode === "flash" ? gerModels(apiKey, all) : []), ...(d.liteModels || liteAudioModels(all))])];
-    const keys = [...new Set([apiKey, ...(() => { try { return d.keys ? d.keys() : keysOf("gemini"); } catch (e) { return []; } })()])].filter(Boolean);
-    const audio = { inlineData: { mimeType: mime, data: await readB64(blob) } };
-    for (let attemptNo = 0; attemptNo < 3 && models.length; attemptNo++) {
-      const options = models.flatMap((model) => keys.map((key) => ({ key, model, tokens: d.sched.estimate(model, pieceSecs, text.length + ENGLISH_SYSTEM.length), clamp: true })));
-      const ticket = await d.sched.acquire(options, { signal: sig, maxWaitMs: d.maxWaitMs === undefined ? 2 * SCHED.maxWaitMs : d.maxWaitMs });
-      if (!ticket) break;
-      try { noteSend(ticket.key, ticket.model); } catch (e) { /* books only */ }
-      try {
-        const r = await (d.english || hearEnglish)({ apiKey: ticket.key, model: ticket.model, audio, draft: text, terms, signal: sig });
-        ticket.ok({ promptTokens: r.usage && r.usage.promptTokenCount, secs: pieceSecs });
-        const added = r.edits.filter((x) => x.why === "english-added").length;
-        en.done++; en.added += added; en.changed += r.edits.length - added; en.rejected += Object.values(r.rejected || {}).reduce((a, b) => a + b, 0);
-        d.log("audio-english", { tag, model: ticket.model, changed: r.edits.length - added, added, rejected: r.rejected });
-        return { text: r.text, edits: r.edits };
-      } catch (e) {
-        ticket.fail();
-        if ((e && e.name === "AbortError") || (sig && sig.aborted)) throw e;
-        const kind = d.sched.trip(ticket.key, ticket.model, e);
-        d.log("audio-english", { tag, model: ticket.model, failed: kind, detail: redact((e && e.message) || e, [apiKey, ...keys]).slice(0, 100) });
-        models = models.filter((m) => m !== ticket.model);
+  const startSecond = ({ blob, mime, secs: pieceSecs, sig, tag = "" }) => {
+    if (enMode === "off") return null;
+    const ctrl = linkedController(sig);
+    const run = async () => {
+      if (!blob || blob.size > ENGLISH.maxBytes) { d.log("audio-english", { tag, skipped: "too-big" }); return null; }
+      const lists = d.lists(apiKey), all = [...new Set([...(lists.fast || []), ...(lists.pro || [])])];
+      const lites = d.liteModels || liteAudioModels(all);
+      let models = [...new Set([...(enMode === "flash" ? gerModels(apiKey, all) : []), ...lites])];
+      const keys = [...new Set([apiKey, ...(() => { try { return d.keys ? d.keys() : keysOf("gemini"); } catch (e) { return []; } })()])].filter(Boolean);
+      const audio = { inlineData: { mimeType: mime, data: await readB64(blob) } };
+      for (let attemptNo = 0; attemptNo < 3 && models.length; attemptNo++) {
+        const options = models.flatMap((model) => keys.map((key) => ({ key, model, tokens: d.sched.estimate(model, pieceSecs, ENGLISH_SYSTEM.length), clamp: true })));
+        const ticket = await d.sched.acquire(options, { signal: ctrl.signal, maxWaitMs: d.maxWaitMs === undefined ? SCHED.maxWaitMs : d.maxWaitMs });
+        if (!ticket) break;
+        try { noteSend(ticket.key, ticket.model); } catch (e) { /* books only */ }
+        try {
+          const r = await (d.english || hearEnglish)({ apiKey: ticket.key, model: ticket.model, audio, terms, signal: ctrl.signal });
+          ticket.ok({ promptTokens: r.usage && r.usage.promptTokenCount, secs: pieceSecs });
+          return { text: r.text, model: ticket.model };
+        } catch (e) {
+          ticket.fail();
+          if (ctrl.signal.aborted || (e && e.name === "AbortError")) throw e;
+          const kind = d.sched.trip(ticket.key, ticket.model, e);
+          d.log("audio-english", { tag, model: ticket.model, failed: kind, detail: redact((e && e.message) || e, [apiKey, ...keys]).slice(0, 100) });
+          models = models.filter((m) => m !== ticket.model);
+        }
       }
+      return null;
+    };
+    const done = run().catch((e) => { d.log("audio-english", { tag, failed: (e && e.name) || "error" }); return null; });   // never an unhandled rejection
+    return { done, cancel: () => ctrl.abort() };
+  };
+  /* the first transcript is ready → wait (a little) for the second, and take its English */
+  const withEnglish = async (second, text, { sig, tag = "" } = {}) => {
+    const keep = { text, edits: [] };
+    if (!second) return keep;
+    if (!text || text.split(/\s+/).length < ENGLISH.minWords) { second.cancel(); return keep; }
+    let timer;
+    const heard2 = await Promise.race([second.done, new Promise((resolve) => { timer = setTimeout(() => resolve("late"), d.graceMs === undefined ? ENGLISH.graceMs : d.graceMs); })]);
+    clearTimeout(timer);
+    if (sig && sig.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" });
+    if (heard2 === "late" || !heard2) {
+      if (heard2 === "late") { second.cancel(); d.log("audio-english", { tag, skipped: "too-slow" }); }
+      en.missed++;
+      return keep;
     }
-    en.missed++;
-    return keep;
+    const r = mergeEnglish(text, cleanTranscript(heard2.text), { terms });
+    const added = r.edits.filter((x) => x.why === "english-added").length;
+    en.done++; en.added += added; en.changed += r.edits.length - added; en.rejected += Object.values(r.rejected).reduce((a, b) => a + b, 0);
+    d.log("audio-english", { tag, model: heard2.model, changed: r.edits.length - added, added, rejected: r.rejected });
+    return { text: r.text, edits: r.edits };
   };
 
   const attempt = async (blob, mime, via) => {
     let parts = await partsFor(blob, mime);
-    let raw;
-    try { raw = await call(parts); }
+    let raw, twin = null;
+    const first = () => { const p = call(parts); if (!twin) twin = startSecond({ blob, mime, secs: realSecs || secs, sig: signal }); return p; };
+    try {
+    try { raw = await first(); }
     catch (e) {
       if (e && e.name === "AbortError") throw e;
       if (uploaded && looksLikeFileError(e)) {      // Google cannot use the link (another key, expired): once more, inline when it fits, otherwise a fresh upload
@@ -517,8 +542,9 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
         raw = await call(parts);
       } else throw e;
     }
+    } catch (e) { if (twin) twin.cancel(); throw e; }
     const heardText = cleanTranscript(raw);
-    const second = await englishPass({ blob, mime, text: hasSpeech(heardText) ? heardText : "", secs: realSecs || secs, sig: signal });
+    const second = await withEnglish(twin, hasSpeech(heardText) ? heardText : "", { sig: signal });
     return { raw, via, ...(second.edits.length ? { fixed: second.text, fixes: second.edits } : {}) };
   };
 
@@ -546,7 +572,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       const was = saved[idOf(c, i)];
       if (was && typeof was.text === "string") {
         heardSoFar[i] = was.text; fracs[i] = 1; prog.chunks(fracs, stats.retries);
-        const second = was.fixed !== undefined ? { text: was.fixed, edits: was.fixes || [] } : await englishPass({ blob: c.blob, mime: "audio/ogg", text: was.text, secs: Math.max(1, c.to - c.from), sig: ctrl.signal, tag: `chunk ${i + 1}/${n}` });
+        const second = was.fixed !== undefined ? { text: was.fixed, edits: was.fixes || [] } : await withEnglish(startSecond({ blob: c.blob, mime: "audio/ogg", secs: Math.max(1, c.to - c.from), sig: ctrl.signal, tag: `chunk ${i + 1}/${n}` }), was.text, { sig: ctrl.signal, tag: `chunk ${i + 1}/${n}` });
         return { text: was.text, fixed: second.text, fixes: second.edits, model: was.model || "" };
       }
       const csecs = Math.max(1, c.to - c.from), expected = Math.round(csecs * 14);
@@ -554,7 +580,10 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       const parts = await partsOf(c.blob), note = glossaryNote(glossary.top(40)), tail = i > 0 && heardSoFar[i - 1] ? lastWords(heardSoFar[i - 1]) : "";
       if (note) parts.push({ text: note });
       if (tail) parts.push({ text: contextNote(tail) });
-      const raw = await runGuarded({ parts, secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}`, meta, onChars: (len) => bump(i, Math.min(0.97, len / expected)) });
+      const firstHearing = runGuarded({ parts, secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}`, meta, onChars: (len) => bump(i, Math.min(0.97, len / expected)) });
+      const twin = startSecond({ blob: c.blob, mime: "audio/ogg", secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}` });
+      let raw;
+      try { raw = await firstHearing; } catch (e) { if (twin) twin.cancel(); throw e; }
       fracs[i] = 1; prog.chunks(fracs, stats.retries);
       const t = cleanTranscript(raw), text = hasSpeech(t) ? dropEcho(tail, t) : "";
       heardSoFar[i] = text;
@@ -562,7 +591,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       const dn = latinDensity(text);
       d.log("audio-chunk-time", { piece: i + 1, of: n, audioSecs: Math.round(csecs), ms: Date.now() - t0, model: meta.model || "?", attempts: meta.attempts || 0, retriesSoFar: stats.retries - r0, latinDensity: Math.round(dn.density * 100) / 100, glossary: !!note });
       const missedBefore = en.missed;
-      const second = await englishPass({ blob: c.blob, mime: "audio/ogg", text, secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}` });
+      const second = await withEnglish(twin, text, { sig: ctrl.signal, tag: `chunk ${i + 1}/${n}` });
       if (enMode !== "off" && !meta.incomplete && text && en.missed === missedBefore) { saved[idOf(c, i)] = { text, model: meta.model || "", fixed: second.text, fixes: second.edits }; writing = writing.then(() => d.parts.set(fp, { ...saved })); await writing; }
       return { text, fixed: second.text, fixes: second.edits, model: meta.model || "" };
     };

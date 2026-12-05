@@ -106,6 +106,10 @@ const hist = (k) => { const h = new Uint8Array(NL); for (let i = 0; i < k.length
 /* a cheap lower bound: every letter that one key has more of than the other costs at least 0.4 (the cheapest substitution) */
 const histBound = (ha, hb) => { let d = 0; for (let i = 0; i < NL; i++) d += ha[i] > hb[i] ? ha[i] - hb[i] : hb[i] - ha[i]; return (d / 2) * 0.4; };
 
+/* v4.04 · ق ع ح خ are not used to write an English word in Arabic letters: a word that has one IS Arabic (it shares the sound key of ك / ه, so «قلنا» = K-L-N = «Colon»).
+   Curated spellings (the dictionary's own aliases) are matched before this. */
+export const ARABIC_ONLY = /[قعحخ]/;
+
 /* ordinary Arabic words (classroom Egyptian + MSA) that may never START or END a window: they are Arabic, whatever they sound like */
 const COMMON = new Set(("في من علي الي عن ان انه انها اللي ده دي دول ايه ازاي ليه لما لو لان بس كده كدا يعني طيب خلاص بعد قبل بين مع عند كل بعض كمان تاني اول اخر هنا هناك هو هي هم احنا انا انت " +
   "حاجه حاجات زي مثل لازم ممكن يكون كان كانت بيكون نقول قول قال شوف شوفوا تعالوا خلينا يلا اه لا ايوه نعم طب ماشي تمام صح غلط كويس حلو كبير صغير كتير قليل شويه دلوقتي النهارده بكره " +
@@ -208,6 +212,7 @@ export function createCorrector({ extra = [], ctxTerms = [], dict = BASE_DICT } 
           const phrase = [v.rest, ...tail].join(" ");
           const al = idx.aliasMap.get(phrase);
           if (al) { best = { sim: 1, row: al, v, alias: true, cands: [{ row: al, sim: 1 }] }; break; }
+          if (ARABIC_ONLY.test(phrase)) continue;                // v4.04: «قلنا» is not «Colon», whatever the sound keys say
           if (COMMON.has(v.rest) && n === 1) continue;
           const key = collapse([v.rest, ...tail].map(arKey).join(""));
           if (key.length < PHON.supported.minKey) continue;

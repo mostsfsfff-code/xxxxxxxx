@@ -39,7 +39,7 @@ function TranscriptView({ item, onEdit }) {
           {checks.endCut && <p className="doc-hint">التفريغ بينتهي في نص جملة («{checks.endCut}»). اسمع آخر التسجيل؛ ما كمّلناش أي كلام من عندنا.</p>}
           {checks.tail && <p className="doc-hint" dir="auto">سماع تاني لآخر التسجيل: {checks.tail}</p>}
           {checks.noFinish > 0 && <p className="doc-hint">فيه {checks.noFinish} رد وصل من غير علامة نهاية، فممكن يكون ناقص.</p>}
-          {checks.englishMissed > 0 && <p className="doc-hint">فيه {checks.englishMissed} جزء ما اتسمعش تاني للإنجليزي (الحصة أو خطأ)، فسبناه زي أول سمع. امسح التسجيل وارفعه تاني بعد شوية.</p>}
+          {checks.englishMissed > 0 && <p className="doc-hint">فيه {checks.englishMissed} جزء ما اتسمعش تاني للإنجليزي (الحصة أو بطء من Google أو خطأ)، فسبناه زي أول سمع. امسح التسجيل وارفعه تاني بعد شوية.</p>}
           {checks.englishAdded && <p className="doc-hint" dir="auto">كلام إنجليزي كان ساقط واتضاف من السمع التاني، راجعه: {checks.englishAdded.join(" · ")}</p>}
           {(checks.thin || []).map((t) => <p className="doc-hint" key={t.piece}>الجزء من الدقيقة {Math.floor(t.from / 60)} لـ {Math.ceil(t.to / 60)} مكتوب فيه كلام قليل جداً. راجعه.</p>)}
           {review.length > 0 && (

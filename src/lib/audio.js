@@ -43,7 +43,7 @@ import { normalizeSpelling, reviewSpans, endLooksCut, thinPieces } from "./audio
 import { verifyByEar, verifyOn, VERIFY } from "./audioverify.js";
 import { createGlossary, glossaryNote, latinDensity, contextTerms, termsNote, vocabularyTerms, extractPhrases } from "./audioterms.js";
 import { gerCorrect } from "./audioger.js";
-import { hearEnglish, mergeEnglish, ENGLISH, ENGLISH_SYSTEM } from "./audioenglish.js";
+import { hearEnglish, mergeEnglish, loneArticles, ENGLISH, ENGLISH_SYSTEM } from "./audioenglish.js";
 import { audioModelOrder, liteAudioModels, TRANSCRIBE_MODEL } from "./models.js";
 import { audioScheduler, redact, classifyError, SCHED } from "./audiosched.js";
 import { GATEWAY_URL } from "./config.js";
@@ -229,7 +229,13 @@ export function nextStronger(list, tried) {
    packing → uploading → processing (Google: PROCESSING → ACTIVE) → transcribing → ready. 100 % exists only at «ready». `onStatus(label)` keeps working as before.
    One AbortSignal stops every stage: the compression loop, the upload (XHR abort), the ACTIVE polling and the transcription request. */
 export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {}, onProgress = () => {}, context = null, terms: termsIn = null, english = "off", reuse = true, deps = {} } = {}) {
+  const trail = [], started = Date.now();
   const d = { run: runOnce, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, recall: recallUpload, remember: rememberUpload, forget: forgetUpload, log: debugLog, parts: partsStore, sched: audioScheduler, viaModel: transcribeViaModel, ger: gerCorrect, verify: verifyOn(), ...deps };
+  const sink = d.log;
+  d.log = (tag, detail) => {
+    if (/^audio-/.test(tag) && trail.length < 120) trail.push(`${Math.round((Date.now() - started) / 1000)}s ${tag.slice(6)} ${JSON.stringify(detail)}`.replace(/AIza[\w-]{10,}|AQ\.[\w-]{10,}/g, "***").slice(0, 220));
+    sink(tag, detail);
+  };
   const keyCount = () => { try { return d.keyCount === undefined ? keysOf("gemini").length : d.keyCount; } catch (e) { return 0; } };
   const aborted = () => { if (signal && signal.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
   if (!apiKey) throw new Error("الصوت بيتحوّل لنص بـ Google Gemini، ومحتاج مفتاح. أضف مفتاح من أيقونة 🔑.");
@@ -518,7 +524,8 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       }
       return null;
     };
-    const done = run().catch((e) => { d.log("audio-english", { tag, failed: (e && e.name) || "error" }); return null; });   // never an unhandled rejection
+    const t0 = Date.now();
+    const done = run().then((r) => { d.log("audio-english-time", { tag, ms: Date.now() - t0, model: r ? r.model : null }); return r; }).catch((e) => { d.log("audio-english", { tag, failed: (e && e.name) || "error" }); return null; });   // never an unhandled rejection
     return { done, cancel: () => ctrl.abort() };
   };
   /* the first transcript is ready → wait (a little) for the second, and take its English */
@@ -737,6 +744,8 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     checks = { ...checks, ...(en.missed ? { englishMissed: en.missed } : {}), ...(addedWords.length ? { englishAdded: addedWords.slice(0, 40) } : {}) };
   }
   if (stats.failedParts.length) checks = { ...checks, failedParts: stats.failedParts };
+  const lone = loneArticles(text);
+  if (lone) checks = { ...checks, loneArticles: lone };
   const extra = { ...(text !== heard ? { heard } : {}), edits, review, checks };
   const rec = { text, ...extra, via: res.via, at: Date.now() };
   const incomplete = stats.incomplete > 0 || stats.failedParts.length > 0;
@@ -745,5 +754,5 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   const times = { pack: packed ? packMs : 0, transcribe: transcribeMs, retries: stats.retries, lite, ...(gerRan ? { ger: ger.ms, gerN: ger.n } : {}) };
   d.log("audio-timing", { route: stats.route, ...times, via: res.via, packMs: times.pack, transcribeMs, models: usedModels, terms: terms.length, ...(ger ? { gerMs: ger.ms, gerTerms: ger.n, gerReplaced: ger.replaced || 0, gerModel: ger.model || null, ...(ger.skipped ? { gerSkipped: ger.skipped } : {}) } : {}) });
   prog.ready(incomplete ? `التفريغ ناقص: ${stats.incomplete + stats.failedParts.length} جزء ما كملش` : `الصوت جاهز ✓ · ${timingLine({ ...times, neutral: true })}`);
-  return { text, ...extra, ...(enMode !== "off" ? { english: { ...en } } : {}), route: stats.route, ...(incomplete ? { incomplete: true } : {}), cached: false, via: res.via, timing: times, ger: ger ? { ran: gerRan, n: ger.n || 0, ms: ger.ms || 0, skipped: ger.skipped || null } : null };
+  return { text, ...extra, report: trail.join("\n"), ...(enMode !== "off" ? { english: { ...en } } : {}), route: stats.route, ...(incomplete ? { incomplete: true } : {}), cached: false, via: res.via, timing: times, ger: ger ? { ran: gerRan, n: ger.n || 0, ms: ger.ms || 0, skipped: ger.skipped || null } : null };
 }

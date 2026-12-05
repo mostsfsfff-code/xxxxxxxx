@@ -222,7 +222,7 @@ export async function readItem(file, opts = {}) {
     const r = await transcribeAudio(file, { apiKey: opts.apiKey, signal: opts.signal, onStatus: opts.onStatus, onProgress: opts.onProgress, context: { title: file.name || "", items: opts.contextItems || [] }, english: englishMode(), reuse: false });      // v3.91: the files open next to the recording give the expected English terms (audioterms.js, regex only)
     const t = clean(r.text);
     const it = { id, t: "text", name: file.name || "تسجيل صوتي", size: file.size, label: "AUDIO", text: t.slice(0, MAX_TEXT), truncated: t.length > MAX_TEXT, audio: true, ...(r.incomplete ? { incomplete: true } : {}),
-      ...(r.heard ? { heard: r.heard.slice(0, MAX_TEXT) } : {}), ...(r.review && r.review.length ? { review: r.review } : {}), ...(r.checks && (r.checks.endCut || r.checks.noFinish || (r.checks.thin || []).length || r.checks.englishMissed || r.checks.englishAdded || r.checks.failedParts) ? { checks: r.checks } : {}) };
+      ...(r.heard ? { heard: r.heard.slice(0, MAX_TEXT) } : {}), ...(r.report ? { report: r.report } : {}), ...(r.review && r.review.length ? { review: r.review } : {}), ...(r.checks && (r.checks.endCut || r.checks.noFinish || (r.checks.thin || []).length || r.checks.englishMissed || r.checks.englishAdded || r.checks.failedParts || r.checks.loneArticles) ? { checks: r.checks } : {}) };
     return { ...it, prov: provenanceOf(it) };
   }
   if (isImage(file)) {

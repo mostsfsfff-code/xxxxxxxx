@@ -133,6 +133,8 @@ export function anchorsOf(a, b) {
 }
 
 const VOWEL_SYLLABLE = /^(?:وي|واي|اي|يا|يو|يي)$/;
+/* «اسمها ال دي بتبني العظم»: an article with no noun after it is where the first hearing dropped an English word */
+const BARE_ARTICLE = /^(?:و|ف|ب)?ال$|^و?لل$/;
 const DICT_WORDS = new Set(BASE_DICT.flatMap((e) => e.en.toLowerCase().split(" ")));
 
 /* first transcript + second transcript → { text, edits: [{ from, to, why }], rejected: { reason: n } }.  Pure. */
@@ -214,8 +216,18 @@ export function mergeEnglish(draft, other, { terms = [] } = {}) {
       found.push({ start, end, to, from: best.from, why: "english-heard" });
       return true;
     };
+    const fill = (j, k) => {                                            // the second hearing's word goes after the lonely article
+      for (let i = Math.max(lo, used); i < hi; i++) {
+        if (!BARE_ARTICLE.test(a[i].k)) continue;
+        const english = oth.slice(b[j].s, b[k - 1].e), tail = /^ـ?/.exec(src.slice(a[i].e))[0], at = a[i].e + (tail && src[a[i].e] === "ـ" ? 1 : 0);
+        found.push({ start: at, end: at, to: `${src[at - 1] === "ـ" ? "" : "ـ"} ${english}`, from: "", why: "english-added", article: true });
+        used = i + 1;
+        return true;
+      }
+      return false;
+    };
     for (const [j, k] of runs) {
-      if (place(j, k)) continue;
+      if (place(j, k) || fill(j, k)) continue;
       if (k - j > 1) { for (let q = j; q < k; q++) if (isLatin(b[q]) && !place(q, q + 1)) no("sounds-different"); }
       else no("sounds-different");
     }
@@ -229,14 +241,17 @@ export function mergeEnglish(draft, other, { terms = [] } = {}) {
   }
 
   const limit = Math.max(ENGLISH.insertFloor, Math.round(a.length * ENGLISH.insertShare));
-  const added = found.filter((e) => e.why === "english-added");
+  const added = found.filter((e) => e.why === "english-added" && !e.article);      // a lonely article is its own evidence
   let keep = found;
-  if (added.reduce((n, e) => n + e.to.trim().split(/\s+/).length, 0) > limit) { keep = found.filter((e) => e.why !== "english-added"); rejected["too-many-additions"] = added.length; }
+  if (added.reduce((n, e) => n + e.to.trim().split(/\s+/).length, 0) > limit) { keep = found.filter((e) => e.why !== "english-added" || e.article); rejected["too-many-additions"] = added.length; }
   keep = keep.sort((x, y) => x.start - y.start || x.end - y.end);
   let text = "", at = 0;                                              // positions in the draft; an addition has start === end
   for (const e of keep) { if (e.start < at) continue; text += src.slice(at, e.start) + e.to; at = e.end; }
   return { text: text + src.slice(at), edits: keep.map((e) => ({ from: e.from, to: e.to.trim(), why: e.why })), rejected };
 }
+
+/* how many places still look like a dropped word (an article with nothing after it that could take it) */
+export const loneArticles = (text) => (String(text || "").match(/(?<![\u0621-\u064A])(?:و|ف|ب)?ال(?:ـ)?(?![\u0621-\u064Aـ])(?!\s*[A-Za-z0-9])/g) || []).length;
 
 /* one request for one piece; it needs no draft, so it can run beside the first hearing.  `audio` = an inlineData part.  → { text, usage } ; throws what requestJson throws. */
 export async function hearEnglish({ apiKey, model, audio, terms = [], signal, request = requestJson }) {

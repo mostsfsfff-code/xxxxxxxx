@@ -41,6 +41,8 @@ function TranscriptView({ item, onEdit }) {
           {checks.tail && <p className="doc-hint" dir="auto">سماع تاني لآخر التسجيل: {checks.tail}</p>}
           {checks.noFinish > 0 && <p className="doc-hint">فيه {checks.noFinish} رد وصل من غير علامة نهاية، فممكن يكون ناقص.</p>}
           {checks.englishMissed > 0 && <p className="doc-hint">فيه {checks.englishMissed} جزء ما اتسمعش تاني للإنجليزي (الحصة أو بطء من Google أو خطأ)، فسبناه زي أول سمع. امسح التسجيل وارفعه تاني بعد شوية.</p>}
+          {checks.loneArticles > 0 && <p className="doc-hint">فيه {checks.loneArticles} مكان فيه «ال» من غير كلمة بعدها، غالبًا كلمة إنجليزي وقعت. اسمعها.</p>}
+          {item.report && <details className="doc-hint"><summary>تقرير التفريغ (ابعته لو فيه بطء أو غلط)</summary><pre dir="ltr" style={{ whiteSpace: "pre-wrap", userSelect: "all" }}>{item.report}</pre></details>}
           {checks.englishAdded && <p className="doc-hint" dir="auto">كلام إنجليزي كان ساقط واتضاف من السمع التاني، راجعه: {checks.englishAdded.join(" · ")}</p>}
           {(checks.thin || []).map((t) => <p className="doc-hint" key={t.piece}>الجزء من الدقيقة {Math.floor(t.from / 60)} لـ {Math.ceil(t.to / 60)} مكتوب فيه كلام قليل جداً. راجعه.</p>)}
           {review.length > 0 && (

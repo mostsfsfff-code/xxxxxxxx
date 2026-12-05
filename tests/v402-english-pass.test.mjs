@@ -221,3 +221,19 @@ test("a single short recording that times out once is asked again", async () => 
   const r = await e.go();
   assert.match(r.text, /رقم 0/); assert.equal(calls, 4);
 });
+
+/* v4.05.1 · the user's transcript: «اسمها ال دي بتبني العظم» — the English word after the article was missing */
+test("an article with no noun takes the word the second hearing heard there", () => {
+  for (const [a, b, want] of [
+    ["اسمها ال دي بتبني العظم", "اسمها osteoblast دي بتبني العظم", "اسمها الـ osteoblast دي بتبني العظم"],
+    ["الخليه دي اسمها ال كلنا كرهنا", "الخليه دي اسمها osteoclast كلنا كرهنا", "الخليه دي اسمها الـ osteoclast كلنا كرهنا"],
+    ["المحاضره بتاعة ال يعني بيتفرز", "المحاضره بتاعة endocrine يعني بيتفرز", "المحاضره بتاعة الـ endocrine يعني بيتفرز"],
+  ]) assert.equal(E.mergeEnglish(a, b).text, want, a);
+  assert.equal(E.loneArticles("اسمها ال دي، واللي بتهده ال طيب، الـ calcium ده"), 2);
+});
+test("the result carries a run report with timings and no key", async () => {
+  const e = env({ n: 2 });
+  const r = await e.go();
+  assert.match(r.report, /chunk-time/); assert.match(r.report, /english-time/);
+  assert.ok(!r.report.includes(e.key));
+});

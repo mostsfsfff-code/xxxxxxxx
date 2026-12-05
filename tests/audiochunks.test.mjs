@@ -156,13 +156,13 @@ test("stagger: a failure or a cancel during the wait stops the launches", async 
   assert.ok(ran.length <= 2, `launched ${ran}`);
 });
 test("constants: 5-minute pieces from 6 minutes, 4 at once, 1.5 s apart, 45 s to the first byte", () => {
-  assert.deepEqual([C.CHUNK.triggerSecs, C.CHUNK.targetSecs, C.CHUNK.parallel, C.CHUNK.staggerMs, C.CHUNK.firstByteMs], [360, 300, 4, 1500, 45000]);
+  assert.deepEqual([C.CHUNK.triggerSecs, C.CHUNK.targetSecs, C.CHUNK.parallel, C.CHUNK.staggerMs, C.CHUNK.firstByteMs], [360, 300, 4, 1500, 120000]);
 });
 test("the job: pieces are launched staggered, every request waits at most 45 s for its first byte, and the time of each stage is shown and logged", async () => {
   const { st, deps } = env(); deps.staggerMs = 25; const logs = []; deps.log = (t, d) => logs.push([t, d]);
   const starts = []; const run = deps.run; deps.run = async (a) => { starts.push(Date.now()); st.firstMs = (st.firstMs || []).concat(a.firstMs); return run(a); };
   const statuses = []; const r = await A.transcribeAudio(mkFile(), { apiKey: "k", deps, onStatus: (s) => statuses.push(s) });
-  assert.ok(st.firstMs.length === 5 && st.firstMs.every((x) => x === 45000));
+  assert.ok(st.firstMs.length === 5 && st.firstMs.every((x) => x === 120000));
   for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 15, `launch ${i}`);
   assert.ok(r.timing && r.timing.retries === 0 && r.timing.transcribe >= 0);
   const line = statuses.at(-1); assert.match(line, /^الصوت جاهز ✓ · ضغط [\d.]+ث · تفريغ [\d.]+ث$/, "v3.97: the model is not named, «إعادات» only when something really moved");

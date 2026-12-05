@@ -135,13 +135,13 @@ test("GER: nothing ambiguous → NO request at all (the local pass settled every
 test("GER: one request, ambiguous phrases only (never the lecture), the model only CHOOSES an index", async () => {
   const calls = [], key = freshKey();
   const r = await G.gerCorrect(LECTURE, { apiKey: key, models: LI, deps: { request: async (a) => { calls.push(a); return { text: JSON.stringify({ picks: [{ i: 0, c: 0 }] }), usage: { promptTokenCount: 120, candidatesTokenCount: 9 } }; } } });
-  assert.equal(calls.length, 1); assert.equal(calls[0].model, "gemini-3.6-flash");
+  assert.equal(calls.length, 1); assert.equal(calls[0].model, "gemini-3.1-flash-lite");
   const sent = calls[0].body.contents[0].parts[0].text;
   assert.ok(sent.includes("⟦انسولين⟧") && sent.includes("0) Insulin"));
   assert.ok(sent.length < 1200 && LECTURE.length > 3000, `request text ${sent.length} chars vs lecture ${LECTURE.length}`);
   assert.ok(!/^1\./m.test(sent), "an already-settled phrase is not an item: ONE item only");
   assert.ok(r.text.includes("Insulin") && r.text.includes("Duodenum"));
-  assert.deepEqual([r.requests, r.asked, r.model], [1, 1, "gemini-3.6-flash"]);
+  assert.deepEqual([r.requests, r.asked, r.model], [1, 1, "gemini-3.1-flash-lite"]);
 });
 test("GER: -1, out-of-range, repeated or malformed picks change nothing; an unreadable answer keeps the local result and is not repeated", async () => {
   for (const picks of [[{ i: 0, c: -1 }], [{ i: 0, c: 7 }], [{ i: 5, c: 0 }], [{ i: "0", c: "0" }], [null, 3, { i: 0 }]]) {
@@ -152,12 +152,12 @@ test("GER: -1, out-of-range, repeated or malformed picks change nothing; an unre
   const bad = await G.gerCorrect(LECTURE, { apiKey: freshKey(), models: LI, deps: { request: async () => { n++; return { text: "not json" }; } } });
   assert.equal(n, 1); assert.ok(bad.text.includes("وبعدين Duodenum") && bad.text.includes("انسولين"));
 });
-test("GER: no key / no Flash quota / 429 / 500 / timeout → the locally confirmed corrections are still delivered; a 429 may try the 2nd Flash model, never more", async () => {
+test("GER: no key / no Lite quota / 429 / 500 / timeout → the locally confirmed corrections are still delivered; a 429 may try the 2nd Lite model, never more (Flash is not asked)", async () => {
   const never = { request: async () => { throw new Error("must not be called"); } };
   const a = await G.gerCorrect(LECTURE, { apiKey: "", models: LI, deps: never });
   assert.ok(a.text.includes("وبعدين Duodenum") && a.text.includes("انسولين"));
   const key = freshKey();
-  for (const m of ["gemini-3.6-flash", "gemini-3.8-flash"]) Q.noteQuotaError(key, m, { kind: "day", limit: 20, model: m, retryMs: 0, ids: [] });
+  for (const m of LI.filter((n) => /lite/.test(n))) Q.noteQuotaError(key, m, { kind: "day", limit: 20, model: m, retryMs: 0, ids: [] });
   const b = await G.gerCorrect(LECTURE, { apiKey: key, models: LI, deps: never });
   assert.ok(b.text.includes("وبعدين Duodenum")); assert.equal(b.requests, 0);
   for (const err of [{ status: 429 }, { status: 503 }, { timeout: true }]) {
@@ -208,8 +208,8 @@ test("transcribe-model: custom_vocabulary (≤ 100, own terms only), verbatim, l
   assert.deepEqual(bodies[1][1].generation_config.transcription_config, { mode: { type: "verbatim" }, language_codes: ["ar-EG"] });
   assert.equal(new Set(TM.vocabularyFor(["duodenum", "Duodenum"]).map((x) => x.toLowerCase())).size, TM.vocabularyFor(["duodenum", "Duodenum"]).length);
 });
-test("the speech model is ON by default (v3.97), and audio.js hands it the vocabulary of the student's files", async () => {
-  TM.__resetTranscribeModel(); assert.equal(TM.getTranscribeModel(), "gemini-3.5-transcribe");
+test("the speech model is OFF by default (v4.06); switched on, audio.js hands it the vocabulary of the student's files", async () => {
+  TM.__resetTranscribeModel(); assert.equal(TM.getTranscribeModel(), "");
   let seen = null;
   const TXT = "المريض عنده مشكلة وبعدين " + Array.from({ length: 40 }, (_, i) => `جملة رقم ${i} عن المريض والدواء`).join(" ");
   const deps = { cache: { get: async () => null, set: async () => {} }, uploads: false, log() {}, tmodel: "gemini-3.5-transcribe", lists: () => ({ fast: ["gemini-3.1-flash-lite"], pro: ["gemini-3.6-flash"] }),

@@ -122,8 +122,8 @@ test("v3.89: the first-byte silence limit is 45 s for every recording (one stuck
   const s = mk(), l = mk();
   await A.transcribeAudio(rec("s.mp3", 100 * 1024, "audio/mpeg"), { apiKey: KEY, deps: s.deps });
   await A.transcribeAudio(rec("l.mp3", 40 * 1024 * 1024, "audio/mpeg", 9), { apiKey: KEY, deps: l.deps });
-  assert.equal(s.calls.run[0].firstMs, 45000);
-  assert.equal(l.calls.run[0].firstMs, 45000);
+  assert.equal(s.calls.run[0].firstMs, 120000);
+  assert.equal(l.calls.run[0].firstMs, 120000);
 });
 
 /* ── 3 · never paid twice ── */

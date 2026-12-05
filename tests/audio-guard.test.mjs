@@ -176,9 +176,9 @@ test("the student's cancel is not an escalation", async () => {
 /* ── 5 · the optional transcribe model ── */
 const inter = (text, status = "completed") => ({ id: "i", status, steps: [{ type: "model_output", content: [{ type: "text", text }] }] });
 const okFetch = (text, status = 200, seen = []) => async (url, init) => { seen.push({ url: String(url), body: JSON.parse(init.body), headers: init.headers }); return new Response(status === 200 ? JSON.stringify(inter(text)) : JSON.stringify({ error: { code: status, message: "nope" } }), { status }); };
-test("transcribe model: ON by default (v3.97); off / on through setTranscribeModel; a request carries ONLY the audio and a verbatim config, as the Interactions API documents it", async () => {
+test("transcribe model: OFF by default (v4.06); off / on through setTranscribeModel; a request carries ONLY the audio and a verbatim config, as the Interactions API documents it", async () => {
   fresh();
-  assert.equal(T.getTranscribeModel(), M.TRANSCRIBE_MODEL);
+  assert.equal(T.getTranscribeModel(), "");
   T.setTranscribeModel(true); assert.equal(T.getTranscribeModel(), M.TRANSCRIBE_MODEL); assert.equal(M.TRANSCRIBE_MODEL, "gemini-3.5-transcribe");
   T.setTranscribeModel(false); assert.equal(T.getTranscribeModel(), "");
   window.localStorage.setItem(T.TRANSCRIBE_KEY, "gemini-3.5-latest"); assert.equal(T.getTranscribeModel(), "", "never a -latest alias");

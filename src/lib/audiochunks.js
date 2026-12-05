@@ -22,7 +22,7 @@ export const CHUNK = {
   parallel: 4,                   // pieces in flight at once …
   parallelMax: 8,                // … or as many as there are Gemini keys (never more than this)
   staggerMs: 1500,               // two pieces never START less than this apart (a burst of requests is what earns a 429 / a TPM refusal)
-  firstByteMs: 45000,            // no first byte after this long → that request is dropped and the piece goes to the next stronger model (was 300 s: one stuck piece held a whole lecture)
+  firstByteMs: 120000,           // v4.05.2: was 45 s. Measured on a real 40-min lecture: 3.1 Flash-Lite needed ~60 s per 5-min piece; at 45 s five pieces were cut and went to Flash
   /* a request body is limited to ~20 MB and base64 adds a third: ≈ 15 MB of audio is the biggest piece that still goes inline.
      A 10-minute piece of 20 kbps speech is ≈ 1.5 MB, so the Files API is only ever a safety net. */
   inlineMaxBytes: 15 * 1024 * 1024,

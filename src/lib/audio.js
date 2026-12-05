@@ -422,7 +422,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
         const r = await d.run({
           apiKey: ticket.key, task: "audio", models: [models[0]], system: AUDIO_SYSTEM, parts,
           spec: { levels: ["medium"], budget: 1024 }, maxOut: tag ? 20000 : 60000,
-          firstMs: patient || attempt ? CHUNK.firstByteMs * 3 : CHUNK.firstByteMs, idleMs: 90000,        // v4.05: a second try waits longer, it is not cut at the same point again
+          firstMs: patient ? CHUNK.firstByteMs * 1.5 : CHUNK.firstByteMs, idleMs: CHUNK.firstByteMs,
           noHedge: true, signal: actrl.signal,
           onText: (full, m) => {
             seen = String(full || ""); if (m) model = m;
@@ -458,7 +458,8 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       if (loop) { const cut = cutLoops(seen); if (cut.length > kept.length) kept = cut; }
       d.log("audio-guard", { tag, attempt, model: model || models[0], why: unfinished ? `unfinished:${unfinished}` : loop ? `loop:${loop.period}x${loop.copies}` : redact((lastErr && (lastErr.status || lastErr.message)) || "", [apiKey, ...keys]).slice(0, 60) });
       tried.add(model || models[0]);
-      const next = nextStronger(ordered, tried);
+      /* v4.05.2: a TIME-OUT says nothing against Lite: the other Lite engine first (a loop still goes to a stronger model, as before) */
+      const next = (!loop && lastErr && lastErr.timeout && engines.find((m) => ordered.includes(m) && !tried.has(m) && !gaveUp.has(m))) || nextStronger(ordered, tried);
       if (!next) break;
       stats.retries++;
       models = [next];

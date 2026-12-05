@@ -15,13 +15,14 @@ let _off = false, _noHint = false;
 export const __resetTranscribeModel = () => { _off = false; _noHint = false; };
 export const transcribeModelOff = () => { _off = true; };
 
-/* v3.97 · ON by default (the primary engine).  "0" / "off" switches it off; "" = off, otherwise the model id */
+/* v4.06 · OFF by default: gemini-3.1-flash-lite is the primary engine.  On a real recording the piece this model heard came back with no English at all, and it takes no instructions.
+   "1" / "on" (or a transcribe model id) switches it back on; the result "" = off, otherwise the model id */
 export function getTranscribeModel() {
   if (_off) return "";
   let v = "";
   try { v = String(window.localStorage.getItem(TRANSCRIBE_KEY) || ""); } catch (e) { v = ""; }
-  if (v === "0" || v === "off") return "";
-  if (v === "" || v === "1" || v === "on") return TRANSCRIBE_MODEL;
+  if (v === "" || v === "0" || v === "off") return "";
+  if (v === "1" || v === "on") return TRANSCRIBE_MODEL;
   return v && /transcribe/i.test(v) && !isBannedModel(v) ? v : "";
 }
 export function setTranscribeModel(on) {

@@ -201,7 +201,7 @@ test("no second hearing: the piece is asked again later with more patience", asy
   const seen = failFirst(e, 1, 3);
   const r = await e.go();
   assert.ok(!r.incomplete); assert.match(r.text, /رقم 1/);
-  assert.equal(seen[0], 45000); assert.equal(seen[seen.length - 1], 135000);
+  assert.equal(seen[0], 120000); assert.equal(seen[seen.length - 1], 180000);
 });
 test("a piece nobody answers for: the rest is delivered, the gap is marked, and adding the file again can finish it", async () => {
   const e = env({ engine: "off", draft: own });
@@ -236,4 +236,28 @@ test("the result carries a run report with timings and no key", async () => {
   const r = await e.go();
   assert.match(r.report, /chunk-time/); assert.match(r.report, /english-time/);
   assert.ok(!r.report.includes(e.key));
+});
+
+/* v4.05.2 · the run report of a real lecture: a Lite time-out sent the piece to Flash.  The other Lite engine is asked first. */
+test("a Lite engine that times out hands the piece to the OTHER Lite engine, not to Flash", async () => {
+  const e = env({ n: 1, engine: "off" });
+  const asked = [], run = e.deps.run;
+  e.deps.run = async (a) => { asked.push(a.models[0]); if (asked.length === 1) throw Object.assign(new Error("timeout"), { timeout: true }); return run(a); };
+  await e.go();
+  assert.deepEqual(asked, ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]);
+});
+
+/* v4.06 · 3.1 Flash-Lite is first: neither the speech model nor Flash is asked before it */
+test("by default the speech model is off and every piece starts on gemini-3.1-flash-lite", async () => {
+  const T = await import("../src/lib/transcribe-model.js");
+  window.localStorage.clear(); T.__resetTranscribeModel();
+  assert.equal(T.getTranscribeModel(), "");
+  T.setTranscribeModel(true); assert.equal(T.getTranscribeModel(), "gemini-3.5-transcribe");
+  const e = env({ n: 3, engine: "off" });
+  delete e.deps.tmodel;
+  const asked = [], run = e.deps.run;
+  e.deps.run = async (a) => { asked.push(a.models[0]); return run(a); };
+  e.deps.viaModel = async () => { throw new Error("must not be asked"); };
+  await e.go();
+  assert.deepEqual(asked, Array(3).fill("gemini-3.1-flash-lite"));
 });

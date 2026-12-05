@@ -12,7 +12,8 @@
 
 import { abortError } from "./gemini.js";
 import { requestJson } from "./jsonrequest.js";
-import { noteSend, refundSend, noteQuotaError, paceMs, gerModels } from "./quota.js";
+import { liteAudioModels } from "./models.js";
+import { noteSend, refundSend, noteQuotaError, paceMs, finishedToday } from "./quota.js";
 import { trackRequest } from "./usage.js";
 import { assertModel, clampLevel } from "./models.js";
 import { lintBody } from "./one-call.js";
@@ -107,6 +108,13 @@ const sleep = (ms, signal) => new Promise((res, rej) => {
 });
 
 /* the stage.  → { text, n, replaced, ms, model?, skipped?, local, asked, requests }  — `text` is ALWAYS usable: the corrected text, or the one that came in.  Throws only the student's own cancel (AbortError). */
+/* v4.06.1 · the owner's choice: this request runs on Flash-Lite, 3.1 first; Flash is not asked */
+export const pickModels = (apiKey, models) => {
+  const lite = [...new Set(models || [])].filter((n) => /lite/.test(n) && !finishedToday(apiKey, n));
+  const first = liteAudioModels(lite).filter((n) => lite.includes(n));
+  return [...new Set([...first, ...lite])];
+};
+
 export async function gerCorrect(text, { apiKey, models = [], terms = [], signal, deps = {}, log = () => {} } = {}) {
   const d = { request: requestJson, sleep, now: () => Date.now(), ...deps };
   const t0 = d.now(), src = String(text || "");
@@ -127,12 +135,12 @@ export async function gerCorrect(text, { apiKey, models = [], terms = [], signal
   /* 2 · ONE request, ambiguous phrases only */
   let model, tokens, requests = 0, why = null;
   if (items.length && apiKey) {
-    const cands = gerModels(apiKey, models);                     // Flash only, today's quota not finished
-    if (!cands.length) why = "no-flash-quota";
+    const cands = pickModels(apiKey, models);                    // v4.06.1: Lite only (3.1 first), today's quota not finished
+    if (!cands.length) why = "no-lite-quota";
     for (const m of cands.slice(0, GER.maxAttempts)) {
       if (signal && signal.aborted) throw abortError();
       const wait = paceMs(apiKey, m);
-      if (wait > GER.maxPaceMs) { why = "flash-resting"; continue; }
+      if (wait > GER.maxPaceMs) { why = "lite-resting"; continue; }
       if (wait > 0) await d.sleep(wait, signal);
       let body;
       try { body = buildPickBody({ model: m, items }); } catch (e) { why = "bad-request"; break; }

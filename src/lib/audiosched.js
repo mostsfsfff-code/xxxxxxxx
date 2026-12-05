@@ -13,6 +13,7 @@ import { nextResetMs } from "./usage.js";
 /* free-tier limits as the student's AI Studio shows them; a paid key can raise them: localStorage "clinix:audio:limits" = {"gemini-3.5-transcribe":{"rpm":…,"tpm":…}} */
 export const AUDIO_LIMITS = Object.freeze({
   "gemini-3.5-transcribe": { rpm: 3, tpm: 10000, perSec: 25 },       // 25 audio tokens / s: Google's published assumption for this model (replaced by the real usage as soon as one answer carries it)
+  "gemini-3.1-flash-lite": { rpm: 15, tpm: 250000, perSec: 32 },      // v4.04.2: 15 rpm in AI Studio (it was left at the 10 assumed for unknown models)
   "gemini-3.5-flash-lite": { rpm: 15, tpm: 250000, perSec: 32 },
 });
 export const SCHED = { windowMs: 61000, unknownMs: 60000, maxOpenMs: 10 * 60000, netMs: 60000, netFails: 2, maxWaitMs: 70000 };

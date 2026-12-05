@@ -305,7 +305,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
        • the first attempt carries the whole ordered list exactly as before, so the engine's own fail-over inside one request is unchanged;
        • if every attempt looped, the best text found (cut at the start of the loop) is kept rather than losing the piece; if they failed for another reason the error is thrown;
        • gemini-3.5-transcribe first when it has room (audiosched.js), a Flash-Lite engine otherwise (v4.00: models.js → LITE_AUDIO_ORDER). */
-  const stats = { retries: 0, used: new Set(), incomplete: 0, noFinish: 0, exhausted: false,
+  const stats = { failedParts: [], retries: 0, used: new Set(), incomplete: 0, noFinish: 0, exhausted: false,
     /* v3.98 · where each piece went and WHY: noCapacity / circuitOpen = nothing was sent to the speech model; quota429 = Google really refused it */
     route: { speech: 0, lite: 0, noCapacity: 0, circuitOpen: 0, quota429: 0, otherError: 0 } };                                     // v3.89: every move to another model (a loop, a 503, a timeout) is counted and shown
   const sched = d.sched, badKeys = new Set();
@@ -317,7 +317,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     const when = left > 3600e3 ? "الحصة اليومية بتتجدد منتصف الليل بتوقيت المحيط الهادي." : `جرّب تاني بعد حوالي ${Math.max(1, Math.ceil(left / 60000))} دقيقة.`;
     return Object.assign(new Error(`حصة التفريغ على مفتاحك خلصت دلوقتي. ${when}`), { status: 429, quotaExhausted: true });
   };
-  const runGuarded = async ({ parts: rawParts, secs: pieceSecs, sig, onChars = () => {}, tag = "", meta = {} }) => {
+  const runGuarded = async ({ patient = false, parts: rawParts, secs: pieceSecs, sig, onChars = () => {}, tag = "", meta = {} }) => {
     const gone = () => { if (sig && sig.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
     const expected = Math.round(pieceSecs * 14);
     gone();
@@ -416,7 +416,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
         const r = await d.run({
           apiKey: ticket.key, task: "audio", models: [models[0]], system: AUDIO_SYSTEM, parts,
           spec: { levels: ["medium"], budget: 1024 }, maxOut: tag ? 20000 : 60000,
-          firstMs: CHUNK.firstByteMs, idleMs: 90000,
+          firstMs: patient || attempt ? CHUNK.firstByteMs * 3 : CHUNK.firstByteMs, idleMs: 90000,        // v4.05: a second try waits longer, it is not cut at the same point again
           noHedge: true, signal: actrl.signal,
           onText: (full, m) => {
             seen = String(full || ""); if (m) model = m;
@@ -466,10 +466,24 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     throw new Error("التفريغ دخل في تكرار ومقدرتش أكمله. جرّب تاني.");
     }
   };
-  const call = async (parts) => {
+  /* v4.05 · a failure of the REQUEST (slow, busy, cut, looping), not of the key, the quota or the file: there is another way to get this piece */
+  const rescuable = (e) => !!e && e.name !== "AbortError" && !(signal && signal.aborted) && !e.quotaExhausted && !e.fatal && !looksLikeFormatError(e) && !looksLikeFileError(e) && !["auth", "bad-request"].includes(classifyError(e));
+  /* only a request that was too slow or cut on the way is worth asking AGAIN (a busy model was already handed to others) */
+  const slow = (e) => rescuable(e) && !!(e.timeout || e.interrupted);
+  /* the second hearing is a whole transcript of the same sound: when the first one fails, it IS the piece */
+  const fromSecond = async (twin, tag, e) => {
+    const h = twin && await twin.done;
+    const text = h ? cleanTranscript(h.text) : "";
+    if (!hasSpeech(text) || text.split(/\s+/).length < ENGLISH.minWords) return "";
+    stats.used.add(h.model); en.done++;
+    d.log("audio-rescue", { tag, by: "second-hearing", model: h.model, after: redact((e && (e.detail || e.message)) || "", [apiKey, ...keys0()]).slice(0, 80) });
+    return text;
+  };
+  const keys0 = () => { try { return d.keys ? d.keys() : keysOf("gemini"); } catch (e) { return []; } };
+  const call = async (parts, patient = false) => {
     aborted();
     prog.transcribing(0, expectedChars);
-    return runGuarded({ parts, secs: realSecs || secs, sig: signal, onChars: (n) => prog.transcribing(n, expectedChars) });
+    return runGuarded({ patient, parts, secs: realSecs || secs, sig: signal, onChars: (n) => prog.transcribing(n, expectedChars) });
   };
 
   /* v4.04 · the second hearing of one piece STARTS WITH the first one (it needs nothing from it), so it adds waiting only when it is the slower of the two,
@@ -542,7 +556,14 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
         raw = await call(parts);
       } else throw e;
     }
-    } catch (e) { if (twin) twin.cancel(); throw e; }
+    } catch (e) {
+      if (!rescuable(e)) { if (twin) twin.cancel(); throw e; }
+      const other = await fromSecond(twin, "", e);
+      if (other) return { raw: other, via };
+      if (!slow(e)) throw e;
+      d.log("audio-rescue", { by: "retry" });
+      raw = await call(parts, true);
+    }
     const heardText = cleanTranscript(raw);
     const second = await withEnglish(twin, hasSpeech(heardText) ? heardText : "", { sig: signal });
     return { raw, via, ...(second.edits.length ? { fixed: second.text, fixes: second.edits } : {}) };
@@ -568,7 +589,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     const saved = { ...(await d.parts.get(fp)) }, heardSoFar = new Array(n), missed = [];
     const idOf = (c, i) => `${i}:${c.from.toFixed(1)}:${c.to.toFixed(1)}`;
     let writing = Promise.resolve();
-    const piece = async (c, i) => {
+    const piece = async (c, i, patient = false) => {
       const was = saved[idOf(c, i)];
       if (was && typeof was.text === "string") {
         heardSoFar[i] = was.text; fracs[i] = 1; prog.chunks(fracs, stats.retries);
@@ -580,10 +601,18 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       const parts = await partsOf(c.blob), note = glossaryNote(glossary.top(40)), tail = i > 0 && heardSoFar[i - 1] ? lastWords(heardSoFar[i - 1]) : "";
       if (note) parts.push({ text: note });
       if (tail) parts.push({ text: contextNote(tail) });
-      const firstHearing = runGuarded({ parts, secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}`, meta, onChars: (len) => bump(i, Math.min(0.97, len / expected)) });
+      const firstHearing = runGuarded({ patient, parts, secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}`, meta, onChars: (len) => bump(i, Math.min(0.97, len / expected)) });
       const twin = startSecond({ blob: c.blob, mime: "audio/ogg", secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${n}` });
       let raw;
-      try { raw = await firstHearing; } catch (e) { if (twin) twin.cancel(); throw e; }
+      try { raw = await firstHearing; }
+      catch (e) {
+        if (!rescuable(e)) { if (twin) twin.cancel(); throw e; }
+        const other = await fromSecond(twin, `chunk ${i + 1}/${n}`, e);
+        if (!other) throw e;
+        fracs[i] = 1; prog.chunks(fracs, stats.retries);
+        heardSoFar[i] = dropEcho(tail, other);
+        return { text: heardSoFar[i], fixed: heardSoFar[i], fixes: [], model: "" };
+      }
       fracs[i] = 1; prog.chunks(fracs, stats.retries);
       const t = cleanTranscript(raw), text = hasSpeech(t) ? dropEcho(tail, t) : "";
       heardSoFar[i] = text;
@@ -597,10 +626,33 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     };
     /* several in flight: the scheduler keeps the per-minute allowances, so the pool only bounds memory and connections.  An empty allowance does not abort the pieces already running */
     const width = Math.min(n, CHUNK.parallelMax, Math.max(6, parallelFor(n, keyCount())));
+    const failed = [];
     const done = await mapPool(chunks, width, async (c, i) => {
       try { const r = await piece(c, i); glossary.add(r.fixed === undefined ? r.text : r.fixed); return r; }
-      catch (e) { if (!(e && e.quotaExhausted)) throw e; missed.push(e); return { text: "" }; }
+      catch (e) {
+        if (slow(e) && !ctrl.signal.aborted) { failed.push({ i, e }); return { text: "" }; }       // v4.05: one slow piece never stops the others
+        if (!(e && e.quotaExhausted)) throw e;
+        missed.push(e); return { text: "" };
+      }
     }, ctrl, { staggerMs: d.staggerMs === undefined ? 300 : d.staggerMs });
+    /* … and is asked again, alone and with more patience, once the others are in.  Still nothing → the lecture is delivered with that stretch MARKED, never silently */
+    const lost = [];
+    for (const f of failed.sort((a, b) => a.i - b.i)) {
+      aborted();
+      d.log("audio-rescue", { tag: `chunk ${f.i + 1}/${n}`, by: "retry" });
+      try { done[f.i] = await piece(chunks[f.i], f.i, true); }
+      catch (e) {
+        if (e && e.quotaExhausted) { missed.push(e); continue; }
+        if (!rescuable(e)) throw e;
+        lost.push({ i: f.i, e });
+      }
+    }
+    if (lost.length && !missed.length && done.every((r) => !r.text)) throw lost[0].e;
+    for (const { i } of lost) {
+      const from = Math.floor(chunks[i].from / 60), to = Math.ceil(chunks[i].to / 60);
+      done[i] = { text: `[⚠ الجزء من الدقيقة ${from} لـ ${to} ما اتفرّغش]` };
+      stats.failedParts.push({ from: chunks[i].from, to: chunks[i].to });
+    }
     if (missed.length) {
       const have = n - missed.length;
       throw Object.assign(new Error(`${missed[0].message}${have ? ` اتفرّغ ${have} من ${n} أجزاء ومحفوظين: ارفع نفس الملف تاني بعدها يكمّل الباقي بس.` : ""}`), { status: 429, quotaExhausted: true });
@@ -684,13 +736,14 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     const addedWords = (res.fixes || []).filter((x) => x.why === "english-added").map((x) => x.to);
     checks = { ...checks, ...(en.missed ? { englishMissed: en.missed } : {}), ...(addedWords.length ? { englishAdded: addedWords.slice(0, 40) } : {}) };
   }
+  if (stats.failedParts.length) checks = { ...checks, failedParts: stats.failedParts };
   const extra = { ...(text !== heard ? { heard } : {}), edits, review, checks };
   const rec = { text, ...extra, via: res.via, at: Date.now() };
-  const incomplete = stats.incomplete > 0;
+  const incomplete = stats.incomplete > 0 || stats.failedParts.length > 0;
   if (!incomplete) { if (reuse && !en.missed) await d.cache.set(cacheKey, rec); await d.parts.del(fp); }                                      // the corrected text is what is remembered; a cut-off one is not, so adding the file again hears it again
   const usedModels = [...stats.used], lite = usedModels.length > 0 && usedModels.every((m) => tierOf(m) === "weak");
   const times = { pack: packed ? packMs : 0, transcribe: transcribeMs, retries: stats.retries, lite, ...(gerRan ? { ger: ger.ms, gerN: ger.n } : {}) };
   d.log("audio-timing", { route: stats.route, ...times, via: res.via, packMs: times.pack, transcribeMs, models: usedModels, terms: terms.length, ...(ger ? { gerMs: ger.ms, gerTerms: ger.n, gerReplaced: ger.replaced || 0, gerModel: ger.model || null, ...(ger.skipped ? { gerSkipped: ger.skipped } : {}) } : {}) });
-  prog.ready(incomplete ? `التفريغ ناقص: ${stats.incomplete} جزء وقف قبل آخره` : `الصوت جاهز ✓ · ${timingLine({ ...times, neutral: true })}`);
+  prog.ready(incomplete ? `التفريغ ناقص: ${stats.incomplete + stats.failedParts.length} جزء ما كملش` : `الصوت جاهز ✓ · ${timingLine({ ...times, neutral: true })}`);
   return { text, ...extra, ...(enMode !== "off" ? { english: { ...en } } : {}), route: stats.route, ...(incomplete ? { incomplete: true } : {}), cached: false, via: res.via, timing: times, ger: ger ? { ran: gerRan, n: ger.n || 0, ms: ger.ms || 0, skipped: ger.skipped || null } : null };
 }

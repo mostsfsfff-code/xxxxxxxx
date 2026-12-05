@@ -35,7 +35,8 @@ function TranscriptView({ item, onEdit }) {
             {edit && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEdit(false)}>إلغاء</button>}
           </div>
           {item.truncated && <p className="doc-hint">التفريغ طويل واتقطع عند أول 150 ألف حرف.</p>}
-          {item.incomplete && <p className="doc-hint">تنبيه: التفريغ ناقص، جزء من التسجيل وقف قبل آخره. امسحه وارفع التسجيل تاني.</p>}
+          {(checks.failedParts || []).map((t) => <p className="doc-hint" key={`lost-${t.from}`}>تنبيه: الجزء من الدقيقة {Math.floor(t.from / 60)} لـ {Math.ceil(t.to / 60)} ما اتفرّغش (Google ما ردتش). امسح التسجيل وارفعه تاني، هيكمّل الأجزاء الناقصة بس.</p>)}
+          {item.incomplete && !checks.failedParts && <p className="doc-hint">تنبيه: التفريغ ناقص، جزء من التسجيل وقف قبل آخره. امسحه وارفع التسجيل تاني.</p>}
           {checks.endCut && <p className="doc-hint">التفريغ بينتهي في نص جملة («{checks.endCut}»). اسمع آخر التسجيل؛ ما كمّلناش أي كلام من عندنا.</p>}
           {checks.tail && <p className="doc-hint" dir="auto">سماع تاني لآخر التسجيل: {checks.tail}</p>}
           {checks.noFinish > 0 && <p className="doc-hint">فيه {checks.noFinish} رد وصل من غير علامة نهاية، فممكن يكون ناقص.</p>}

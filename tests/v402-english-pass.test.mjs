@@ -171,3 +171,53 @@ test("an Arabic word with ق ع ح خ is never rewritten as English by sound", a
   assert.equal(c.analyze("ده كولون").confirmed[0].to, "Colon");
   assert.equal(E.refusal("قلنا", "Colon"), "arabic-word");
 });
+
+test("both Lite engines have the free-tier allowance AI Studio shows: 15 requests a minute", () => {
+  for (const model of ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]) {
+    const s = S.createScheduler({ now: () => 1000, dead: () => 0 });
+    let n = 0; while (n < 40 && s.tryReserve("k", model, 100)) n++;
+    assert.equal(n, 15, model);
+  }
+});
+
+/* v4.05 · «الطلب أخد وقت أطول من اللازم»: one request that times out never loses the lecture.  Simulated failures only. */
+const timeout = () => Object.assign(new Error("الطلب أخد وقت أطول من اللازم واتقطع."), { timeout: true });
+/* every piece says something of its own (identical texts would be read as the overlap echo) */
+const own = (i) => LONG.split(" ").map((w) => (w === "الفوليكلز" || w === "بتاع" || w === "بتطلع" ? w : w + ["ا", "ب", "ت"][i])).join(" ");
+const failFirst = (e, which, times = Infinity) => {
+  const run = e.deps.run, seen = [];
+  e.deps.run = async (a) => { const i = atob(a.parts[0].inlineData.data).length - 2000; if (i === which) { seen.push(a.firstMs); if (seen.length <= times) throw timeout(); } return run(a); };
+  return seen;
+};
+test("the first hearing of a piece times out: the second hearing becomes that piece", async () => {
+  const e = env({ draft: own, english: (a) => ({ text: own(atob(a.audio.inlineData.data).length - 2000).replace("الفوليكلز", "الـ Follicles") }) });
+  failFirst(e, 1);
+  const r = await e.go();
+  assert.ok(!r.incomplete, "nothing is missing");
+  assert.equal(r.text.split("Follicles").length - 1, 3);
+});
+test("no second hearing: the piece is asked again later with more patience", async () => {
+  const e = env({ engine: "off", draft: own });
+  const seen = failFirst(e, 1, 3);
+  const r = await e.go();
+  assert.ok(!r.incomplete); assert.match(r.text, /رقم 1/);
+  assert.equal(seen[0], 45000); assert.equal(seen[seen.length - 1], 135000);
+});
+test("a piece nobody answers for: the rest is delivered, the gap is marked, and adding the file again can finish it", async () => {
+  const e = env({ engine: "off", draft: own });
+  failFirst(e, 1);
+  const r = await e.go();
+  assert.ok(r.incomplete);
+  assert.match(r.text, /ما اتفرّغش/); assert.match(r.text, /رقم 0/); assert.match(r.text, /رقم 2/);
+  assert.deepEqual(r.checks.failedParts, [{ from: 300, to: 600 }]);
+  assert.equal(e.cache.size, 0); assert.equal([...e.parts.values()].length, 1);
+});
+test("a single short recording that times out once is asked again", async () => {
+  const e = env({ n: 1, engine: "off" });
+  let calls = 0;
+  const run = e.deps.run;
+  e.deps.run = async (a) => { if (++calls <= 3) throw timeout(); return run(a); };
+  e.deps.pack = async () => ({ blob: new Blob([new Uint8Array(2000)], { type: "audio/ogg" }), before: 1e6, after: 2000, secs: 200 });
+  const r = await e.go();
+  assert.match(r.text, /رقم 0/); assert.equal(calls, 4);
+});

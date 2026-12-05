@@ -620,7 +620,7 @@ async function attemptModelOnce({ apiKey, model, task, system, noSearchSystem, p
      `strictFirst` keeps that short window running until the first token / thought summary even after Google has sent the response headers (otherwise the generous
      idle limit of the stage would apply to the silent gap between the headers and the first word). */
   { const ls = lessonSilence({ task, spec, firstMs }); firstMs = ls.firstMs; if (ls.strictFirst) strictFirst = true; }
-  { const typical = typicalTtft(apiKey, model, taskClass(task)); if (typical > 0) { const adapted = Math.max(FIRST_FLOOR_MS.v, typical * 8); if (adapted < firstMs) { firstMs = adapted; strictFirst = true; } } }
+  { const typical = task === "audio" ? 0 : typicalTtft(apiKey, model, taskClass(task)); if (typical > 0) { const adapted = Math.max(FIRST_FLOOR_MS.v, typical * 8); if (adapted < firstMs) { firstMs = adapted; strictFirst = true; } } }
   const rungs = ladderFor(model, spec);
   let idx = Math.min(readMemo(model, task), rungs.length - 1);
   let lpOn = lpProbe || wantsLogprobs(model, task, apiKey);   // the probe, or a model already known to support logprobs

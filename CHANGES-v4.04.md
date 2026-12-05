@@ -35,3 +35,6 @@
 - https://arxiv.org/pdf/2210.14448 (الدمج مع ترجيح كلمات الإنجليزي)
 - https://discuss.ai.google.dev/t/3-5-flash-lite-is-slower-than-3-1-flash-lite-on-audio-input/177456
 - https://discuss.ai.google.dev/t/audio-transcription-regression-gemini-3-5-flash-lite-has-3-55x-higher-wer-than-3-1-flash-lite-on-a-french-radiology-test-dataset/180033
+
+## v4.04.2
+حد 3.1 Flash Lite بقى 15 طلب في الدقيقة (زي AI Studio) بدل 10 المفترضة.

@@ -2,7 +2,8 @@
    Every engine gets the same expected words (from the lecture's own context files, never from the reference). */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, basename } from "node:path";
-import { transcribeAudio, cleanTranscript } from "../../src/lib/audio.js";
+import { transcribeAudio, cleanTranscript, AUDIO_SYSTEM, AUDIO_USER, LITE_NOTE, contextNote } from "../../src/lib/audio.js";
+import { pickPrompts } from "../../src/lib/audioprompt.js";
 import { runTask } from "../../src/lib/gemini.js";
 import { transcribeViaModel, vocabularyFor, AUDIO_LANGS } from "../../src/lib/transcribe-model.js";
 import { MODELS, TRANSCRIBE_MODEL } from "../../src/lib/models.js";
@@ -34,7 +35,7 @@ const staged = (engine) => async (o) => {
 
 export const PROVIDERS = {
   /* the app's real engine (transcribeAudio: chunking, fail-over, loop guard, local correction, GER); only the packing is done by ffmpeg instead of WebCodecs */
-  app: async ({ audio, context, prep, chunking, tmodel = "", liteModels, liteContext, english = "off" }) => {
+  app: async ({ audio, context, prep, chunking, tmodel = "", liteModels, liteContext, english = "suspect", prompt = "v407", check = "on", terms = "pos" }) => {
     const [apiKey] = need("GEMINI_API_KEY");
     const pieces = [], blobs = new Map(), used = new Set();                       // what each piece heard, for the verification experiment
     let packed;
@@ -43,6 +44,9 @@ export const PROVIDERS = {
       uploads: false, cache: { get: async () => null, set: async () => {} }, tmodel,
       parts: { get: async () => ({}), set: async () => {}, del: async () => {} },
       ...(liteModels ? { liteModels } : {}), ...(liteContext === false ? { liteContext: false } : {}),
+      prompts: pickPrompts({ system: AUDIO_SYSTEM, user: AUDIO_USER, note: LITE_NOTE, context: contextNote }, prompt === "v407" ? "v407" : "v400"),      // v4.07: --prompt v400|v407
+      termsPos: terms === "pos",                                                                                                // v4.07: --terms all|pos (positional terms)
+      checkOn: check === "on",                                                                                                  // v4.07: --check off|on (audiocheck.js)
       pack: async () => {
         packed = await packFile(audio, { prep: prep || "dsp", chunking });
         const list = packed.chunks || [{ from: 0, to: packed.secs, blob: packed.blob }];
@@ -58,7 +62,7 @@ export const PROVIDERS = {
     };
     const file = Object.assign(blobOf(audio, "audio/mpeg"), { name: basename(audio) });
     const r = await transcribeAudio(file, { apiKey, deps, context, english });
-    return { text: r.text, stages: r.timing, incomplete: !!r.incomplete, model: tmodel || [...used].join(" + "), english: r.english, pieces: pieces.sort((a, b) => a.from - b.from), cost: tmodel ? null : appCost(packed.secs, r.text) };
+    return { text: r.text, stages: r.timing, incomplete: !!r.incomplete, model: tmodel || [...used].join(" + "), english: r.english, check: r.check, pieces: pieces.sort((a, b) => a.from - b.from), cost: tmodel ? null : appCost(packed.secs, r.text) };
   },
 
   /* the app's Flash-Lite path with ONE Lite engine, so the two can be compared on the same lecture (the report names every model that actually answered) */

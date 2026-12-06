@@ -167,6 +167,30 @@ export function vocabularyTerms({ title = "", items = [] } = {}, { max = 100 } =
   return out;
 }
 
+/* v4.07 · terms BY POSITION: a lecture usually follows the order of the student's slides, so the piece that covers [f0, f1] of the recording gets the terms of the same stretch of
+   the files (± `widen`) first, then the lecture-wide terms.  HYPOTHESIS (unmeasured): a list that fits the piece is shorter and truer than the first 30 of the whole file.
+   `base` = the lecture-wide terms already computed (order = importance).  f0/f1 are fractions 0–1.  Nothing in the files, or no body text → just `base`. Pure. */
+export function positionalTerms({ title = "", items = [] } = {}, f0, f1, { base = [], widen = 0.15, perWindow = 30, global = 30 } = {}) {
+  let body = "";
+  for (const it of items || []) {
+    if (!it || it.audio || it.video) continue;
+    const t = typeof it.text === "string" ? it.text : typeof it.ptext === "string" ? it.ptext : "";
+    if (t) body += `${t}\n`;
+    if (body.length > SCAN_ALL) break;
+  }
+  body = body.slice(0, SCAN_ALL);
+  const out = [], seen = new Set();
+  const take = (t, cap) => { const k = String(t).toLowerCase(); if (!seen.has(k) && cap.n < cap.max) { seen.add(k); out.push(t); cap.n++; } };
+  if (body.length > 400 && Number.isFinite(f0) && Number.isFinite(f1)) {
+    const lo = Math.max(0, Math.min(1, f0) - widen), hi = Math.min(1, Math.max(0, f1) + widen);
+    const slice = body.slice(Math.floor(lo * body.length), Math.ceil(hi * body.length)), cap = { n: 0, max: perWindow };
+    for (const t of [...extractPhrases({ items: [{ text: slice }] }, { max: 12 }), ...contextTerms({ items: [{ text: slice }] }, { max: perWindow })]) take(t, cap);
+  }
+  const g = { n: 0, max: global };
+  for (const t of base) take(t, g);
+  return out;
+}
+
 /* one line for the request of every piece (null = nothing to say) */
 export function termsNote(terms, { maxChars = 700, min = 1 } = {}) {
   if (!terms || terms.length < min) return null;

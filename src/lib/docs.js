@@ -14,6 +14,7 @@ import { fileToCompressedDataUrl } from "./image.js";
 import { extractPdfText } from "./pdftext.js";
 import { provenanceOf } from "./provenance.js";
 import { isAudioFile } from "./audio-types.js";
+import { englishFlag } from "./audioflags.js";
 
 export const MAX_ITEMS = 12;
 export const MAX_PDF = 10 * 1024 * 1024;
@@ -207,11 +208,9 @@ export async function readLink(url, opts = {}) {
   return { ...it, prov: provenanceOf(it) };
 }
 
-/* v4.02 · the second hearing for the English words of a recording: "lite" (default) · "flash" (a stronger model, a small free quota) · "off".
-   Set with localStorage "clinix:audio:english". */
-export const englishMode = () => {
-  try { const v = window.localStorage.getItem("clinix:audio:english"); return v === "off" || v === "flash" ? v : "lite"; } catch (e) { return "lite"; }
-};
+/* v4.02 · the second hearing for the English words of a recording.  v4.07: "suspect" (default: only a piece whose first text shows signs of a doubtful hearing) · "lite" (every piece) ·
+   "flash" (a stronger model, a small free quota) · "off".  Set with localStorage "clinix:audio:english" (lib/audioflags.js). */
+export const englishMode = () => englishFlag();
 
 /* ── one file → one item (throws a readable message) ── */
 export async function readItem(file, opts = {}) {

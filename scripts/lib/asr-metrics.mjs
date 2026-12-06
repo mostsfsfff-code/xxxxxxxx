@@ -99,12 +99,21 @@ export function score(refText, hypText, { terms = null, chars = true } = {}) {
   const refLatin = new Set(ref.filter(isLatin));
   const unsupported = hyp.filter((x) => isLatin(x) && !refLatin.has(x));
   const refChars = ref.join(" "), hypChars = hyp.join(" ");
+  /* v4.07 · the measures the plan asks for.  scriptViolation: a reference ENGLISH word that the aligned hypothesis word writes in ARABIC letters (a 1-to-1 alignment: a phrase
+     whose word count differs may be undercounted).  loneArticles: «ال» with no noun after it (the usual trace of a dropped word) — a proxy, not a measure. */
+  const arabicTok = (t) => /[\u0600-\u06FF]/.test(t) && !/[A-Za-z]/.test(t);
+  const refEnglish = ref.filter((x) => isLatin(x) && !UNITS.has(x) && x.length > 1).length;
+  const violations = ops.filter((o) => o.op === "sub" && o.r >= 0 && o.h >= 0 && isLatin(ref[o.r]) && !UNITS.has(ref[o.r]) && arabicTok(hyp[o.h])).length;
+  const lone = (String(hypText).match(/(?<![\u0621-\u064A])(?:و|ف|ب)?ال(?:ـ)?(?![\u0621-\u064Aـ])(?!\s*[A-Za-z0-9])/g) || []).length;
 
   return {
     words: ref.length,
     wer: ref.length ? (sub + del + ins) / ref.length : null,
     cer: chars && refChars.length ? distance(refChars, hypChars) / refChars.length : null,
     substitutions: sub, deletions: del, insertions: ins,
+    deletionRate: ref.length ? del / ref.length : null,                    // the main measure of dropped speech
+    scriptViolation: refEnglish ? violations / refEnglish : null, scriptViolations: violations, referenceEnglish: refEnglish,
+    loneArticles: lone,
     insertedRuns,                                              // ≥ 3 consecutive words that are not in the reference: candidates for invented speech
     unsupportedEnglish: unsupported.length,                    // English words that occur nowhere in the reference
     terms: { ...prf(termList(ref), termList(hyp)), source: terms && terms.length ? "reviewed list" : "all Latin words of the reference" },

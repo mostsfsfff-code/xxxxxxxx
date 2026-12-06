@@ -1,0 +1,52 @@
+# v4.07 · accuracy pipeline — ALL features ON by default, each with an off switch and an automatic fall-back
+
+**Read this first.** Every feature below is now ON in the app: the plan (ClinixStudy-ASR-Accuracy-Plan-v4.07.md) said «measure first, then switch on»; this release switches them on at the owner's request, **before any human reference exists**. Nothing here has met a real recording, a real device or the real API; the tests are simulations. The first real runs should be watched, and `npm run asr:eval` (whose defaults are now the app's defaults) is how to compare against the old behaviour (`--prompt v400 --check off --terms all --english off`).
+
+## Defaults (src/lib/audioflags.js)
+| Feature | Default | Switch to go back to v4.06.1 behaviour |
+|---|---|---|
+| First-hearing instructions v407 (English around the audio, soft language hint, no «don't guess», English context note) | ON | `localStorage "clinix:audio:prompt" = "v400"` |
+| Pointed check (text repair on the other Lite engine + short clip question, per piece, guarded) | ON | `"clinix:audio:check" = "0"` |
+| Streaming (pieces sent while the recording is still being packed) | ON | `"clinix:audio:stream" = "0"` |
+| Terms by position in the student's files | ON | `"clinix:audio:terms" = "all"` |
+| Second hearing | `"suspect"` (only a doubtful piece) | `"clinix:audio:english" = "lite"` (every piece, the old default) / `"flash"` / `"off"` |
+The old opt-in values (`check = "1"`, `stream = "1"`, `terms = "pos"`, `prompt = "v407"`) still mean ON. A junk value changes nothing. A storage that throws never breaks the defaults.
+
+## Automatic fall-backs (each one leaves the text as the plain pipeline would have made it; tests/v407-defaults.test.mjs)
+* a packer that cannot stream, or a streamed result that differs from the final plan, or a packer failure after pieces left → the streamed work is dropped and the normal path runs;
+* a real error of a piece while packing goes on → the packer is stopped and THAT error is shown (never «abort»); the student's cancel is an AbortError;
+* a failing, silent or unreadable model in the check, a deadline (30 s per piece, 45 s for the final stage) → no change to the text;
+* a failing second hearing → the first hearing's text stands.
+Cost to expect with everything on: per piece up to 1 text request (3.5 Lite) + 1 short audio request (3.1 Lite) beyond the transcript itself, plus a second hearing for doubtful pieces only. Quotas are the user's own key; the scheduler paces by RPM.
+
+## Tests
+`tests/register.mjs` sets `globalThis.__CLINIX_ASR_LEGACY__ = true` (the same kind of seam as `__CLINIX_PROOF_OFF__`), so the 1026 older tests keep exercising the v4.06.1 pipeline; `tests/v407-defaults.test.mjs` removes it and proves the production defaults, every off switch, all switches off = v4.06.1, and the fall-backs above.
+
+
+Source: `ClinixStudy-ASR-Accuracy-Plan-v4.07.md`. **None of this has been run against a real recording or the real API.** The tests are simulations: they prove what the
+app sends and that an unsafe answer is never applied. They say nothing about recognition quality. Turn nothing on by default until `npm run asr:eval` says it helps
+(rule 5.4 of the plan: better on ≥ 2 of 3 lectures, by more than twice the run-to-run spread, with no more deletions / meaning flips / unsupported English, and ≤ 125 s per 40 min).
+
+## What was added (details)
+
+| Piece | File | Switch | Request cost |
+|---|---|---|---|
+| Rewritten first-hearing instructions (English, soft language hint, wanted form only, whole slide sentences, no «don't guess») | `src/lib/audioprompt.js`, wired in `audio.js` | `localStorage "clinix:audio:prompt" = "v407"` · eval `--prompt v407` | none |
+| Local detectors: lonely «ال», English-in-Arabic runs, term look-alikes (151 close pairs + near-miss against the student's files), sparse pieces | `src/lib/audiosuspect.js` | used by the check below | none |
+| Pointed questions + deterministic guard: VERIFY (clip + JSON) and REPAIR (text only, other Lite engine first) | `src/lib/audiocheck.js`, stage in `audio.js` | `localStorage "clinix:audio:check" = "1"` · eval `--check on` | ≤ 4 text + ≤ 6 short audio requests, 45 s deadline, any failure keeps the text |
+| **Streaming** (opt-in): the recording is cut while it is still being packed and each piece is sent at once; any failure drops back to the normal path | `audiochunks.js` (`planNextCut`, `finishPlan`, `createStreamPool`, `meter.peek`), `audiopack.js` (`packAudio({ stream })`, `finishStreamed`), `audio.js` (`live`) | `localStorage "clinix:audio:stream" = "1"` | none |
+| **Per-piece check**: each piece's repair + clip question starts when ITS text is ready and runs beside the pieces still being heard (awaited once after the pool) | `audio.js` (`makeCheckIO`, `PIECE_RUN`) | the same switch as the check | ≤ 1 text + ≤ 1 clip request per piece, 30 s deadline each |
+| Words located by **speech time** (a long pause no longer shifts a word) | `audioverify.js` (`timeAt`), `audiopack.js` (`voicedPerSecond`) | automatic when the packer measured it | none |
+| **Terms by position** in the student's files | `audioterms.js` (`positionalTerms`), `audio.js` | `localStorage "clinix:audio:terms" = "pos"` · eval `--terms pos` | none |
+| `english: "suspect"`: the independent second hearing only for a piece with ≥ 2 signs of a doubtful hearing | `audio.js` (`looksSuspect`, `lateSecond`) | eval `--english suspect` | ≤ 1 per doubtful piece |
+| `checks.sparse`: pieces with far fewer words than their speech seconds suggest (a hint, never an edit) | `audiosuspect.js`, `audio.js` | always on (reporting only) | none |
+| Measures: `deletionRate`, `scriptViolation`, `loneArticles` | `scripts/lib/asr-metrics.mjs` | — | — |
+| Eval flags `--prompt`, `--check` (and `check` in the result row) | `scripts/asr-eval.mjs`, `scripts/lib/asr-providers.mjs` | — | — |
+
+## What is still NOT done, and why
+* **Nothing here has met a real recording, a real device or the real API.** In particular: the streaming path is tested with a fake encoder and a synthetic WAV (order of events, identical cuts, fall-backs), not with WebCodecs on a phone; the check's questions are tested with a simulated model.
+* Streaming: the pause threshold of a streamed cut is the one of the audio heard so far, so a streamed cut may differ by a pause from the one the normal path would pick (both are valid). A piece checked while packing is still going is located by text position (the speech-time map exists only after packing).
+* The first hearing of a streamed run starts before the packer has measured the whole file: the progress bar is padded to an estimate of the number of pieces (from the file size) and is shown only when packing is over.
+* **Not implemented on purpose:** uncertainty markers (`⟨?⟩`) and `<en>` tags (the marker/tag would travel through spelling, GER and stitching before the check sees it, and nobody knows yet whether Flash-Lite writes them reliably: A/B the PROMPT with `--prompt` first, then build the plumbing if it complies); omission recovery (asking a model to write down what it thinks is missing is exactly where text is invented: the plan keeps it off); a second SAMPLE of suspect pieces beyond `english: "suspect"` (that mode is its implementation, using the independent hearing that already exists).
+* The 151-pair list was written from general medical knowledge and has not been reviewed by a clinician.
+* The human reference (3 lectures × 3–5 minutes) is still missing: without it every switch above stays OFF.

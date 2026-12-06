@@ -43,6 +43,8 @@ export function createSilenceMeter(rate = 16000, frameSecs = CHUNK.frameSecs) {
       }
     },
     finish() { if (cnt >= per / 2) { add(Math.sqrt(acc / cnt)); acc = 0; cnt = 0; } return out.slice(0, n); },
+    /* v4.07 · the frames measured SO FAR (a view, not a copy: read it at once, never keep it) — for the streaming cut */
+    peek() { return out.subarray(0, n); },
   };
 }
 
@@ -66,21 +68,47 @@ export function findSilences(frames, { threshold = silenceThreshold(frames), min
 
 /* ── 2 · the plan: [{ from, to, overlapBefore }] in seconds (empty = do not split) ──
    `from` already includes the overlap: a hard cut at 600 s gives the next piece from = 598, overlapBefore = 2. */
+/* one cut after `pos`: the pause nearest to the next mark, or a hard cut with an overlap.  null = the rest is the last piece.  (v4.07: shared by planChunks and planNextCut) */
+function nextCut(pos, totalSecs, silences, c) {
+  if (!(totalSecs - pos > c.targetSecs + c.minTailSecs)) return null;
+  const mark = pos + c.targetSecs;
+  let best = null;
+  for (const s of silences) {
+    if (s.mid < pos + c.minPieceSecs || s.mid > totalSecs - c.minTailSecs || Math.abs(s.mid - mark) > c.searchSecs) continue;
+    if (!best || Math.abs(s.mid - mark) < Math.abs(best.mid - mark)) best = s;
+  }
+  return best ? { at: best.mid, overlap: 0 } : { at: mark, overlap: c.overlapSecs };
+}
+
 export function planChunks(totalSecs, silences = [], o = {}) {
   const c = { ...CHUNK, ...o };
   if (!(totalSecs > c.triggerSecs)) return [];
   const cuts = [];                                                     // [{ at, overlap }]
   let pos = 0;
-  while (totalSecs - pos > c.targetSecs + c.minTailSecs) {
-    const mark = pos + c.targetSecs;
-    let best = null;
-    for (const s of silences) {
-      if (s.mid < pos + c.minPieceSecs || s.mid > totalSecs - c.minTailSecs || Math.abs(s.mid - mark) > c.searchSecs) continue;
-      if (!best || Math.abs(s.mid - mark) < Math.abs(best.mid - mark)) best = s;
-    }
-    cuts.push(best ? { at: best.mid, overlap: 0 } : { at: mark, overlap: c.overlapSecs });
-    pos = cuts[cuts.length - 1].at;
-  }
+  for (let cut; (cut = nextCut(pos, totalSecs, silences, c)); pos = cut.at) cuts.push(cut);
+  const plan = []; let from = 0;
+  for (const cut of cuts) { plan.push({ from: Math.max(0, from), to: cut.at, overlapBefore: plan.length ? cuts[plan.length - 1].overlap : 0 }); from = cut.at - cut.overlap; }
+  plan.push({ from: Math.max(0, from), to: totalSecs, overlapBefore: cuts.length ? cuts[cuts.length - 1].overlap : 0 });
+  return plan;
+}
+
+/* v4.07 · STREAMING: the next cut while the recording is still being packed (the first piece can be sent long before the last one is encoded).
+   `pos` = where the previous cut fell; `knownSecs` = how much audio has been measured so far; `silences` = the pauses that ENDED before `knownSecs`.
+   A cut is decided only once every pause that could win is known (knownSecs ≥ mark + searchSecs + minTailSecs), so it is the SAME cut planChunks would make with the
+   whole recording: tests/v407-streaming.test.mjs checks this on many shapes.  null = not decidable yet, or no more cuts.
+   The caller finishes with `finishPlan` once the total length is known. */
+export function planNextCut({ pos = 0, knownSecs, silences = [] }, o = {}) {
+  const c = { ...CHUNK, ...o };
+  if (!(knownSecs >= pos + c.targetSecs + c.searchSecs + c.minTailSecs)) return null;
+  return nextCut(pos, knownSecs, silences, c);
+}
+
+/* the plan once the total length is known, continuing from the cuts that were already made while streaming */
+export function finishPlan(totalSecs, silences = [], cutsSoFar = [], o = {}) {
+  const c = { ...CHUNK, ...o };
+  if (!(totalSecs > c.triggerSecs)) return [];
+  const cuts = [...cutsSoFar];
+  for (let cut, pos = cuts.length ? cuts[cuts.length - 1].at : 0; (cut = nextCut(pos, totalSecs, silences, c)); pos = cut.at) cuts.push(cut);
   const plan = []; let from = 0;
   for (const cut of cuts) { plan.push({ from: Math.max(0, from), to: cut.at, overlapBefore: plan.length ? cuts[plan.length - 1].overlap : 0 }); from = cut.at - cut.overlap; }
   plan.push({ from: Math.max(0, from), to: totalSecs, overlapBefore: cuts.length ? cuts[cuts.length - 1].overlap : 0 });
@@ -110,6 +138,39 @@ export async function mapPool(items, limit, worker, ctrl, { staggerMs = 0, sleep
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, lane));
   if (firstErr) throw firstErr;
   return out;
+}
+
+/* v4.07 · the same pool, but the items ARRIVE while it runs (the recording is still being packed): `add(item)` starts it as soon as a lane is free, `close()` says no more are
+   coming, `results()` resolves with every result in arrival order.  The first real failure aborts `ctrl` and is the one thrown, exactly as mapPool does. */
+export function createStreamPool(limit, worker, ctrl, { staggerMs = 0, sleep } = {}) {
+  const items = [], out = [];
+  let running = 0, firstErr = null, closed = false, lastLaunch = -Infinity, chain = Promise.resolve(), launched = 0, settle;
+  const finished = new Promise((res) => { settle = res; });
+  const nap = sleep || ((ms) => new Promise((res) => { const t = setTimeout(res, ms); if (ctrl && ctrl.signal) ctrl.signal.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); }));
+  const gate = () => {
+    if (!(staggerMs > 0)) return Promise.resolve();
+    const turn = chain.then(async () => { const wait = lastLaunch + staggerMs - Date.now(); if (wait > 0) await nap(wait); lastLaunch = Date.now(); });
+    chain = turn.catch(() => {});
+    return turn;
+  };
+  const check = () => { if (running === 0 && (firstErr || (closed && launched >= items.length))) settle(); };
+  const pump = () => {
+    while (!firstErr && running < Math.max(1, limit) && launched < items.length) {
+      const i = launched++; running++;
+      (async () => {
+        try { await gate(); if (firstErr) return; out[i] = await worker(items[i], i); }
+        catch (e) { if (!firstErr) firstErr = e; try { ctrl && ctrl.abort(); } catch (e2) { /* ignore */ } }
+        finally { running--; pump(); check(); }
+      })();
+    }
+    check();
+  };
+  return {
+    get size() { return items.length; },
+    add(item) { if (closed) throw new Error("pool closed"); items.push(item); pump(); return items.length - 1; },
+    close() { closed = true; pump(); },
+    async results() { await finished; if (firstErr) throw firstErr; return out; },
+  };
 }
 
 /* one AbortController for the whole job: it aborts when the student's signal does, and (through mapPool) when one piece fails for good */

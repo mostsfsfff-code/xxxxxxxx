@@ -24,7 +24,7 @@
    This module never throws a problem at the student; the only exception is the student's own cancel (AbortError).
    Everything that touches the browser is injectable (`deps`), and the pure parts (Ogg writer, demuxers, resampler, PCM reader) are exported and tested. */
 
-import { CHUNK, createSilenceMeter, findSilences, planChunks } from "./audiochunks.js";
+import { CHUNK, createSilenceMeter, findSilences, silenceThreshold, planChunks, planNextCut, finishPlan } from "./audiochunks.js";
 
 const RATE = 16000;
 export const PACK = {
@@ -733,13 +733,13 @@ async function planPieces(file, kind, signal) {
 }
 
 /* ── one encoding session: a fresh encoder, 1-second blocks, back-pressure on the encoder queue ── */
-function createSession(d, use, signal) {
-  const packets = []; let head = null, failed = null, samples = 0, encoded = 0, fill = 0;
+function createSession(d, use, signal, stream = null) {
+  const packets = [], starts = []; let head = null, failed = null, samples = 0, encoded = 0, fill = 0, encSecs = 0;
   const meter = createSilenceMeter(RATE);                       // v3.87: the loudness of every 20 ms, so a long recording can be cut inside a pause
   const buf = new Float32Array(RATE);
   const enc = new d.Enc({
     output: (chunk, meta) => {
-      const u = new Uint8Array(chunk.byteLength); chunk.copyTo(u); packets.push(u);
+      const u = new Uint8Array(chunk.byteLength); chunk.copyTo(u); packets.push(u); starts.push(encSecs); encSecs += opusSamples48k(u) / 48000;
       const desc = meta && meta.decoderConfig && meta.decoderConfig.description;
       if (!head && desc) { const b = desc instanceof ArrayBuffer ? new Uint8Array(desc) : new Uint8Array(desc.buffer, desc.byteOffset, desc.byteLength); if (b.length >= 19 && b[0] === 0x4f) head = new Uint8Array(b); }
     },
@@ -747,6 +747,30 @@ function createSession(d, use, signal) {
   });
   enc.configure(use);
   const aborted = () => { if (signal && signal.aborted) throw abortError(); };
+  /* v4.07 · STREAMING (opt-in, packAudio({ stream })): a cut is decided while the recording is still being packed, and the piece before it is handed over as soon as the encoder
+     has produced it — the first request can leave seconds after the start instead of after the last second is encoded.  The cuts are planNextCut's (the same ones planChunks makes
+     once every pause that could win is known; the pause threshold is that of the audio heard so far). */
+  const live = stream && typeof stream.onChunk === "function" ? { cuts: [], chunks: [], broke: false } : null;
+  const pieceAt = (k) => ({ from: k === 0 ? 0 : Math.max(0, live.cuts[k - 1].at - live.cuts[k - 1].overlap), to: live.cuts[k].at, overlapBefore: k ? live.cuts[k - 1].overlap : 0 });
+  const stepStream = () => {
+    if (!live || live.broke) return;
+    try {
+      for (;;) {                                                // decide every cut that is decidable (a cheap test first: the pauses are scanned only when a cut is possible)
+        const pos = live.cuts.length ? live.cuts[live.cuts.length - 1].at : 0, known = samples / RATE;
+        if (!(known >= pos + CHUNK.targetSecs + CHUNK.searchSecs + CHUNK.minTailSecs)) break;
+        const cut = planNextCut({ pos, knownSecs: known, silences: findSilences(meter.peek()) });
+        if (!cut) break;
+        live.cuts.push(cut);
+      }
+      while (live.chunks.length < live.cuts.length) {            // hand over each piece once the encoder has passed its end
+        const k = live.chunks.length, c = pieceAt(k);
+        if (!(encSecs > c.to + 0.05)) break;
+        const chunk = { blob: pieceBlob({ packets, starts, head, samples }, c, k, false), from: c.from, to: c.to, overlapBefore: c.overlapBefore };
+        live.chunks.push(chunk);
+        stream.onChunk(chunk, k);
+      }
+    } catch (e) { live.broke = true; try { stream.onFail && stream.onFail(e); } catch (e2) { /* ignore */ } }
+  };
   const encodeBlock = async (block) => {
     if (failed) throw failed;
     aborted();
@@ -757,6 +781,8 @@ function createSession(d, use, signal) {
   };
   return {
     get samples() { return samples; },
+    get streamed() { return live ? live.chunks.length : 0; },
+    get live() { return live && !live.broke ? live : null; },
     async push(mono) {                                           // mono floats at 16 kHz, any length
       let o = 0;
       while (o < mono.length) {
@@ -766,12 +792,13 @@ function createSession(d, use, signal) {
       }
       meter.push(mono);
       samples += mono.length;
+      stepStream();
     },
     async finish() {
       if (fill) { await encodeBlock(buf.subarray(0, fill)); fill = 0; }
       await enc.flush();
       if (failed) throw failed;
-      return { packets, head, samples, frames: meter.finish() };
+      return { packets, head, samples, frames: meter.finish(), starts, live: live && !live.broke ? live : null };
     },
     close() { try { enc.close(); } catch (e) { /* ignore */ } },
   };
@@ -779,24 +806,55 @@ function createSession(d, use, signal) {
 
 /* v3.87 · a recording longer than CHUNK.triggerSecs → the same packed packets cut into ≈ 5-minute Ogg Opus files (inside a pause when there is one, otherwise with a 2 s overlap).
    Returns [{ blob, from, to, overlapBefore }] in time order, or [] (do not split). Nothing is decoded again: the cuts are made on Opus packet boundaries (20 ms). */
+/* one piece as an Ogg Opus file, cut on packet boundaries.  src = { packets, starts, head, samples } (starts[i] = the start time of packet i) */
+function pieceBlob(src, c, k, last) {
+  const { starts, packets } = src;
+  const at = (sec) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= sec) lo = m; else hi = m - 1; } return lo; };
+  const a = k === 0 ? 0 : at(c.from), b = last ? packets.length : at(c.to);
+  return oggOpusFile(packets.slice(a, Math.max(a + 1, b)), { head: src.head, ...(last ? { inputSamples: src.samples - Math.round(starts[a] * RATE) } : {}) });
+}
+const startsOf = (packets) => { const out = []; let t = 0; for (const p of packets) { out.push(t); t += opusSamples48k(p) / 48000; } return out; };
+
+/* v4.07 · the share of every second that is speech (0–1), from the loudness frames: lets the check locate a word by SPEECH time (audioverify.js timeAt) */
+export function voicedPerSecond(frames, frameSecs = CHUNK.frameSecs) {
+  if (!frames || !frames.length) return null;
+  const th = silenceThreshold(frames), per = Math.max(1, Math.round(1 / frameSecs)), out = new Float32Array(Math.ceil(frames.length / per));
+  for (let i = 0; i < frames.length; i++) if (frames[i] >= th) out[(i / per) | 0] += 1 / per;
+  return out;
+}
+
 export function chunkPacked(done, { plan = planChunks } = {}) {
   const secs = done.samples / RATE;
   const cuts = plan(secs, findSilences(done.frames || new Float32Array(0)));
   if (cuts.length < 2) return [];
-  const starts = [], dur = []; let t = 0;
-  for (const p of done.packets) { starts.push(t); const d = opusSamples48k(p) / 48000; dur.push(d); t += d; }
-  const at = (sec) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= sec) lo = m; else hi = m - 1; } return lo; };
-  const out = [];
-  cuts.forEach((c, k) => {
-    const a = k === 0 ? 0 : at(c.from), b = k === cuts.length - 1 ? done.packets.length : at(c.to);
-    const pk = done.packets.slice(a, Math.max(a + 1, b));
-    out.push({ blob: oggOpusFile(pk, { head: done.head, ...(k === cuts.length - 1 ? { inputSamples: done.samples - Math.round(starts[a] * RATE) } : {}) }), from: c.from, to: c.to, overlapBefore: c.overlapBefore });
-  });
+  const src = { packets: done.packets, starts: done.starts || startsOf(done.packets), head: done.head, samples: done.samples };
+  return cuts.map((c, k) => ({ blob: pieceBlob(src, c, k, k === cuts.length - 1), from: c.from, to: c.to, overlapBefore: c.overlapBefore }));
+}
+
+/* v4.07 · the streamed pieces + the rest, once the whole recording is packed.  → the same list chunkPacked would return, or null when the streamed pieces do not match the final plan
+   (the caller then reports a failure and the normal path runs) */
+export function finishStreamed(done, stream) {
+  const live = done.live;
+  if (!live) return null;
+  const secs = done.samples / RATE;
+  const plan = finishPlan(secs, findSilences(done.frames || new Float32Array(0)), live.cuts);
+  if (plan.length < 2 || plan.length < live.chunks.length) return null;
+  for (let k = 0; k < live.chunks.length; k++) {
+    const c = live.chunks[k], q = plan[k];
+    if (Math.abs(c.from - q.from) > 1e-6 || Math.abs(c.to - q.to) > 1e-6 || c.overlapBefore !== q.overlapBefore) return null;
+  }
+  const src = { packets: done.packets, starts: done.starts || startsOf(done.packets), head: done.head, samples: done.samples };
+  const out = [...live.chunks];
+  for (let k = live.chunks.length; k < plan.length; k++) {
+    const q = plan[k], chunk = { blob: pieceBlob(src, q, k, k === plan.length - 1), from: q.from, to: q.to, overlapBefore: q.overlapBefore };
+    out.push(chunk);
+    try { stream.onChunk(chunk, k); } catch (e) { /* the consumer's problem: the list below is complete anyway */ }
+  }
   return out;
 }
 
 /* the recording → { blob, before, after, secs, via } as 16 kHz mono Ogg Opus; null = "send the original" (never throws, except for the student's own cancel) */
-export async function packAudio(file, { signal, onStatus = () => {}, onProgress = () => {}, onReport = () => {}, deps = {}, chunks = true } = {}) {
+export async function packAudio(file, { signal, onStatus = () => {}, onProgress = () => {}, onReport = () => {}, deps = {}, chunks = true, stream = null } = {}) {
   const d = { Enc: globalThis.AudioEncoder, Data: globalThis.AudioData, Dec: globalThis.AudioDecoder, Chunk: globalThis.EncodedAudioChunk, ctx: defaultCtx, offline: defaultOffline, ...deps };
   const t0 = Date.now();
   /* a null result is never silent: `onReport({ ok:false, reason, before, tried })` says why the original goes up (the app writes it to the debug log) */
@@ -840,10 +898,10 @@ export async function packAudio(file, { signal, onStatus = () => {}, onProgress 
     else if (kind === "webm") { wc("webm", () => openWebm(rd, signal)); pieces("webm"); }
     else pieces("other");
 
-    const trail = []; let done = null, lastPct = -1, dsp = null;
+    const trail = []; let done = null, lastPct = -1, dsp = null, streaming = chunks ? stream : null;
     for (const way of ways) {
       if (signal && signal.aborted) throw abortError();
-      const sess = createSession(d, use, signal);
+      const sess = createSession(d, use, signal, streaming);
       lastPct = -1;
       const Offline = PACK.clean && d.clean !== false ? d.offline() : null;                    // v3.91: no OfflineAudioContext (or switched off) → the samples go to the encoder as decoded
       const cleaner = Offline ? createSpeechCleaner((m) => sess.push(m), { clean: (m) => cleanSpeech(m, { Offline }) }) : null;
@@ -867,7 +925,7 @@ export async function packAudio(file, { signal, onStatus = () => {}, onProgress 
       } catch (e) {
         if (e && e.name === "AbortError") throw e;
         trail.push({ via: way.name, reason: (e && e.packReason) || (sess && e && /encode|Encod/.test(String(e.name || e.message)) ? "encoder-failed" : "decode-failed"), error: String((e && e.message) || e).slice(0, 120), ...((e && e.packExtra) || {}) });
-      } finally { sess.close(); }
+      } finally { if (streaming && sess.streamed > 0 && !done) { try { streaming.onFail && streaming.onFail(new Error("way failed")); } catch (e2) { /* ignore */ } streaming = null; } sess.close(); }
     }
     if (!done) {
       const last = trail[trail.length - 1] || { reason: "no-way-to-decode" };
@@ -878,7 +936,15 @@ export async function packAudio(file, { signal, onStatus = () => {}, onProgress 
     const blob = oggOpusFile(done.packets, { head: done.head, inputSamples: done.samples });
     if (blob.size >= file.size * PACK.minGain) return skip("not-smaller-than-original", { after: blob.size, kind, via: done.via });      // the original was already more compact than 20 kbps Opus
     const res = { blob, before: file.size, after: blob.size, secs: Math.round(done.samples / RATE), via: done.via, ...(dsp ? { dsp } : {}) };
-    if (chunks) { try { const ch = chunkPacked(done); if (ch.length) res.chunks = ch; } catch (e) { /* a cutting problem: the whole packed file goes as one request */ } }
+    try { const v = voicedPerSecond(done.frames); if (v) res.voiced = v; } catch (e) { /* the check then locates by text position */ }
+    if (chunks) {
+      try {
+        let ch = null;
+        if (streaming && done.live) { ch = finishStreamed(done, streaming); if (!ch) { try { streaming.onFail && streaming.onFail(new Error("streamed pieces do not match the final plan")); } catch (e2) { /* ignore */ } } }
+        if (!ch) ch = chunkPacked(done);
+        if (ch.length) res.chunks = ch;
+      } catch (e) { /* a cutting problem: the whole packed file goes as one request */ }
+    }
     try { onReport({ ok: true, before: res.before, after: res.after, secs: res.secs, bitrate: PACK.bitrate, via: res.via, kind, ...(dsp ? { dsp } : {}), ...(res.chunks ? { chunks: res.chunks.length, overlapped: res.chunks.filter((c) => c.overlapBefore > 0).length } : {}), ...(trail.length ? { tried: trail.map((t) => `${t.via}:${t.reason}`) } : {}), ms: Date.now() - t0 }); } catch (e) { /* ignore */ }
     return res;
   } catch (e) {

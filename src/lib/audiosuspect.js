@@ -33,7 +33,7 @@ export function loneArticleItems(text) {
     const k = ak(toks[i].w);
     if (!/^(?:و|ف|ب|ل|ك)?ال$/.test(k)) continue;
     const nx = toks[i + 1];
-    if (nx && (nx.s === toks[i].e || isLatin(nx.w))) continue;       // «الـ» glued to its word, or «الـ Calcitonin»: the English noun IS the noun
+    if (nx && (nx.s === toks[i].e || isLatin(nx.w) || /^(?:و|ف|ب|ل|ك)?ال[\u0621-\u064A]/.test(ak(nx.w)) || /^(?:و|ف|ب|ل|ك)?ال[\u0621-\u064A]/.test(nx.w))) continue;      // glued, an English noun, or a restart («الـ السنان»)       // «الـ» glued to its word, or «الـ Calcitonin»: the English noun IS the noun
     out.push({ kind: "lone_al", span: toks[i].w, start: toks[i].s, end: toks[i].e, ...around(src, toks, i, i) });
   }
   return out;
@@ -64,6 +64,8 @@ export function arEnRunItems(text, { minHits = 2, maxGap = 1 } = {}) {
 /* acoustically CLOSE pairs only («a|b|stake»): h = the meaning flips (asked even when the other word is not in the student's files), m = asked only when the other word IS in the files */
 const PAIRS_RAW = `
 tetany|tetanus|h
+bolus|bubbles|h
+bolus|bolos|m
 osteoblast|osteoclast|h
 osteoblast|osteocyte|h
 osteoclast|osteocyte|h

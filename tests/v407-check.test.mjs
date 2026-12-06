@@ -155,11 +155,11 @@ test("stage: the student's cancel is thrown, never swallowed", async () => {
   const ctrl = new AbortController(); ctrl.abort();
   await assert.rejects(C.checkText({ text: "x", signal: ctrl.signal, ask: async () => null }), (e) => e.name === "AbortError");
   const c2 = new AbortController();
-  await assert.rejects(C.checkText({ text: "وإز إنديوس ثرو ذا أكشن", signal: c2.signal, ask: async () => { c2.abort(); throw Object.assign(new Error("abort"), { name: "AbortError" }); } }), (e) => e.name === "AbortError");
+  await assert.rejects(C.checkText({ text: "وإز إنديوس ثرو ذا أكشن " + "كلام عربي عادي كتير جدا ".repeat(3), signal: c2.signal, ask: async () => { c2.abort(); throw Object.assign(new Error("abort"), { name: "AbortError" }); } }), (e) => e.name === "AbortError");
 });
 
 test("stage: a deadline stops new questions and a slow answer is dropped, not waited for", async () => {
-  const text = "وإز إنديوس ثرو ذا أكشن";
+  const text = "وإز إنديوس ثرو ذا أكشن " + "كلام عربي عادي كتير جدا ".repeat(3);
   let t = 0;
   const r = await C.checkText({ text, ask: async () => new Promise(() => {}), now: () => t, opts: { deadlineMs: 20 }, load: fakeLoad });
   assert.equal(r.text, text); assert.equal(r.info.late, 1);

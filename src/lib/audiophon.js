@@ -136,7 +136,9 @@ function makeIndex(dict) {
   return { entries, aliasMap, byLen };
 }
 /* v3.96 · Arabic loanwords the lecturer says as Arabic: they stay in Arabic letters, whatever English word they sound like */
-export const LOAN = new Set("كالسيوم فيتامين هرمون بروتين هيدروجين اكسجين كربون فوسفور فسفور فوسفات فوسفيت صوديوم بوتاسيوم ماغنسيوم انزيم جلوكوز دكتور كيلو جرام لتر متر".split(" "));
+export const LOAN = new Set("كالسيوم فيتامين هرمون بروتين هيدروجين اكسجين كربون فوسفور فسفور فوسفات فوسفيت صوديوم بوتاسيوم ماغنسيوم انزيم جلوكوز دكتور كيلو جرام لتر متر".split(" "))
+/* v4.08 · the real run turned «أنتم» (you, plural) into «Anatomy»: the sound key drops vowels, and «ntm» is the key of both.  A longer closed list of ordinary words that never become an English term. */
+for (const w of ("انتم انتوا انتو انتي انتما هما همه نحن انتا ايوه ايوا لا نعم مين فين امتي كام عشان علشان لانه لكن لكنه بدل غير غيره حتي برضه برضو دلوقتي النهارده امبارح بكره الناس ناس حاجه حاجات شيء حد حدا اي قدام ورا تحت فوق جوه برا بره جنب نفس زي زيه زيها كبير صغير كتير قليل شويه حلو وحش كويس تمام صح غلط دا ديه دوله بقي بيبقي هيبقي كان كانت يكون هيكون عندي عندك عنده عندها عندنا عندهم قال قالت يقول بيقول هقول هنقول اقول قولنا قلنا عارفين عارف عارفه تعرفوا شايفين شايف شفت بنشوف نشوف خد خدوا خدنا ياخد بياخد اعمل عملنا بعمل نعمل بنعمل دم جزء جزئين تلات اتنين واحد حاجتين طب ايوه يلا اهو اهي ممكن لازم مش مفيش فيه فيها فيهم منه منها منهم ليهم ليه عليه عليها عليهم بيه بيها بيهم معاه معاها معاهم").split(" ")) COMMON.add(normAr(w));;
 const isLoan = (n) => LOAN.has(n.replace(/^(?:وبال|وال|فال|بال|كال|لل|ال|و|ب|ف|ل)(?=.{3})/, "").replace(/(?:ات|يه|ه)$/, "")) || LOAN.has(n.replace(/^(?:وبال|وال|فال|بال|كال|لل|ال|و|ب|ف|ل)(?=.{3})/, ""));
 
 /* v3.96 · the lecture's OWN vocabulary: telling English words this very transcript already wrote in Latin letters (any specialty, no dictionary needed).
@@ -224,6 +226,10 @@ export function createCorrector({ extra = [], ctxTerms = [], dict = BASE_DICT } 
           if (!best || adj[0].sim > best.sim) best = { sim: adj[0].sim, row: adj[0].row, v, key, cands: adj };
         }
         if (!best) continue;
+        if (!best.alias && n === 1) {                           // v4.08: «انتم» (4 letters) and «اناتومي» (7 letters) have the same sound key «ntm»; only the second is «Anatomy»: for a long English word the Arabic spelling must have ≥ 60 % of its letters
+          const enLetters = best.row.en.replace(/[^A-Za-z]/g, "").length;
+          if (enLetters >= 6 && best.v.rest.length < enLetters * 0.6) continue;
+        }
         if (!best.alias && n === 1 && isLoan(first.n)) continue;
         if (!best.alias && best.row.lec && n > 1 && toks.slice(i, i + n).some((t) => isLoan(t.n))) continue;
         if (!best.alias && (COMMON.has(toks[i].n) || COMMON.has(lastTok.n))) continue;      // an ordinary Arabic word never opens or closes a phrase

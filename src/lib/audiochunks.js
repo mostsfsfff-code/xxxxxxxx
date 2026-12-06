@@ -210,7 +210,12 @@ export function overlapWords(prev, next, { maxWords = 25 } = {}) {
       if (l >= 2 && waste <= l) { const score = l - 0.6 * waste; if (!best || score > best.score) best = { score, y }; }
     }
   }
-  if (!best) return { drop: 0 };
+  if (!best) {
+    /* v4.08 · the real run: «… حرف الـ J.» + «j. أجزاءها …» — a one-word overlap.  On a boundary the caller KNOWS was overlapped, one identical Latin word (a letter, an acronym, a term) at the join is the overlap itself, not a repetition. */
+    const last = T[T.length - 1], first = H[0];
+    if (last && first && last.n === first.n && /^[a-z]/.test(first.n)) return { drop: 1 };
+    return { drop: 0 };
+  }
   let drop = 1 + best.y, fix = null;
   const after = N[drop], last = T[T.length - 1];
   if (after && last && Math.min(after.n.length, last.n.length) >= 2 && (after.n === last.n || after.n.startsWith(last.n) || last.n.startsWith(after.n))) { fix = after; drop++; }

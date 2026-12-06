@@ -1,3 +1,18 @@
+# v4.08 · fixes from the FIRST REAL RUN (22-minute anatomy lecture, 5 pieces) — included in this package
+
+What the real report and transcript showed, and the root fix for each (tests/v408-real-run.test.mjs uses the real sentences):
+
+| Seen in the run | Root cause | Fix |
+|---|---|---|
+| «عشان كده **Anatomy** عارفين» — the pronoun «أنتم» became a term | the sound key drops vowels: «انتم» and «اناتومي» are both `NTM`, and «Anatomy» was in the student's files | `audiophon.js`: a single Arabic word must have ≥ 60 % of the letters of a long English word it claims to be (4 of 7 fails, 7 of 7 passes), and the list of ordinary words that never become a term is much longer (pronouns, particles, common verbs) |
+| «**GIt**» in one piece, «GIT» in another | nothing unified the case of the same Latin word across pieces | `audionorm.js`: one spelling per Latin word (an ALL-CAPS short acronym wins, then the student's own spelling, then the most frequent); «The/the», «Colon/colon» and a spelling seen once are never touched |
+| English written in Arabic letters left everywhere («الماوس كافتي بروبر», «السمول», «الجيجينم», «سكند بارت أوف», «ميكسد جلاند») although the check ran | (1) the repair was asked only when a closed-class detector (function words, -tion/-ing) fired: it fired in 1 piece of 5; (2) the model's spans were cut by the 8 % cap (`over-the-cap: 26`); (3) spans with an English-letter word inside were all refused (`already-latin: 17`); (4) a nested span was dropped as «overlap» (6) | `audiocheck.js`: the repair is asked for every segment that holds Arabic speech (≥ 8 Arabic words); its own cap is 60 % of the words (script repair does not change meaning; the sound guard stays); a mixed span is trimmed («السمول intestine» → «السمول» ↔ «small»); the longer span wins over one nested in it; a spelling is replaced everywhere it stands; the instruction names the case and gives two examples |
+| «1 مكان فيه ال من غير كلمة» | «بين الـ السنان»: the lecturer restarts the word; the detector counted it as a dropped word | `audioenglish.js` and `audiosuspect.js`: «الـ» followed by another «ال…» word is a restart, not a gap |
+| «الشكل الـ **Bolus** ده … فقاقيع» (bubbles) | the glossary of the first pieces (which had really said «bolus») pulled a later piece towards it — a hypothesis from the log (`glossary: true` in the pieces where it appears), not proven | `audiosuspect.js`: «bolus ↔ bubbles» is asked of the audio (a high-stake pair) |
+
+Not changed on purpose: the second hearing's `too-many-additions: 62` (the guard is working: it refused them), the verify answers `same-as-draft` (the audio agreed with the draft).
+Still unknown: whether the repaired English is right on the real audio (the model decides what a span means; the sound guard only checks that it sounds alike).
+
 # v4.07 · accuracy pipeline — ALL features ON by default, each with an off switch and an automatic fall-back
 
 **Read this first.** Every feature below is now ON in the app: the plan (ClinixStudy-ASR-Accuracy-Plan-v4.07.md) said «measure first, then switch on»; this release switches them on at the owner's request, **before any human reference exists**. Nothing here has met a real recording, a real device or the real API; the tests are simulations. The first real runs should be watched, and `npm run asr:eval` (whose defaults are now the app's defaults) is how to compare against the old behaviour (`--prompt v400 --check off --terms all --english off`).

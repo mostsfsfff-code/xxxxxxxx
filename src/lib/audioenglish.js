@@ -251,7 +251,7 @@ export function mergeEnglish(draft, other, { terms = [] } = {}) {
 }
 
 /* how many places still look like a dropped word (an article with nothing after it that could take it) */
-export const loneArticles = (text) => (String(text || "").match(/(?<![\u0621-\u064A])(?:و|ف|ب)?ال(?:ـ)?(?![\u0621-\u064Aـ])(?!\s*[A-Za-z0-9])/g) || []).length;
+export const loneArticles = (text) => (String(text || "").match(/(?<![\u0621-\u064A])(?:و|ف|ب)?ال(?:ـ)?(?![\u0621-\u064Aـ])(?!\s*[A-Za-z0-9])(?!\s*(?:و|ف|ب|ل|ك)?ال[\u0621-\u064A])/g) || []).length;      // v4.08: «الـ السنان» is the lecturer restarting the word, not a dropped one
 
 /* one request for one piece; it needs no draft, so it can run beside the first hearing.  `audio` = an inlineData part.  → { text, usage } ; throws what requestJson throws. */
 export async function hearEnglish({ apiKey, model, audio, terms = [], signal, request = requestJson }) {

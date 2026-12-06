@@ -15,7 +15,7 @@ import { arKey, enKey, keySim, normAr } from "./audiophon.js";
 import { suspectItems, arEnRunItems } from "./audiosuspect.js";
 import { planWindows } from "./audioverify.js";
 
-export const CHECK = { maxOut: 4096, timeoutMs: 60000, share: 0.08, floor: 3, maxItems: 12, maxRepairChars: 6000, minRepairArabic: 20, simLatin: 0.5 };
+export const CHECK = { maxOut: 4096, timeoutMs: 60000, share: 0.08, floor: 3, repairShare: 0.6, repairFloor: 40, maxItems: 12, maxRepairChars: 6000, minRepairArabic: 20, simLatin: 0.5 };
 export function checkOn() { return checkFlag(); }
 
 /* ───────── VERIFY ───────── */
@@ -119,9 +119,9 @@ export function applyVerdicts(text, items, verdicts, { share = CHECK.share, floo
 }
 
 /* ───────── REPAIR (text only) ───────── */
-export const REPAIR_SYSTEM = `Below is a paragraph of a lecture transcript in Egyptian Arabic. Some English words or whole English phrases were written in Arabic letters.
-List each such place: "ar" = the exact Arabic-letter substring as written, "en" = the English it represents, in English letters only.
-Do not list real Arabic words, Arabic names, or loanwords written normally inside Arabic sentences. If unsure, skip it.
+export const REPAIR_SYSTEM = `Below is a paragraph of a lecture transcript in Egyptian Arabic mixed with English. Some English words or whole English phrases were written in Arabic letters, for example "ماوس كافتي بروبر" for "mouth cavity proper" or "السمول انتستين" for "small intestine".
+List each such place: "ar" = the exact substring as written, made only of Arabic-letter words (never put an English-letter word inside "ar"); "en" = the English it represents, in English letters only.
+List every English word that is written in Arabic letters, medical or everyday. Do not list real Arabic words, Arabic names, or loanwords normally written in Arabic (كالسيوم، هرمون، فيتامين). If unsure, skip it.
 Return JSON only.`;
 export const REPAIR_SCHEMA = Object.freeze({
   type: "OBJECT",
@@ -148,41 +148,59 @@ export function parseSpans(raw) {
   return out.length ? out : null;
 }
 
+/* a span whose `ar` holds English-letter words too: drop them from both sides when they sit at the ends and the same words end `en`.  → { ar, en } | null */
+export function trimMixed(ar, en) {
+  const a = one(ar).split(" "), e = one(en).split(" ");
+  const isL = (w) => /^[A-Za-z][A-Za-z0-9'’-]*$/.test(w), same = (x, y) => x.toLowerCase() === y.toLowerCase();
+  while (a.length && isL(a[0]) && e.length && same(a[0], e[0])) { a.shift(); e.shift(); }
+  while (a.length && isL(a[a.length - 1]) && e.length && same(a[a.length - 1], e[e.length - 1])) { a.pop(); e.pop(); }
+  if (!a.length || !e.length || a.some(isL)) return null;
+  return { ar: a.join(" "), en: e.join(" ") };
+}
+
 /* where `ar` stands in `src` as WHOLE words: → { start, end, glued } ; `glued` = a one-letter Arabic prefix (و ف ب ل ك) that is written against the first word and stays Arabic */
 const AR_LETTER = /[\u0621-\u064Aـ]/;
-export function locateSpan(src, ar) {
+export function locateAll(src, ar) {
+  const out = [];
   for (let at = src.indexOf(ar); at >= 0; at = src.indexOf(ar, at + 1)) {
     const end = at + ar.length;
     if (end < src.length && AR_LETTER.test(src[end])) continue;                      // the span ends inside a longer word
     const prev = src[at - 1];
-    if (prev === undefined || !AR_LETTER.test(prev)) return { start: at, end, glued: "" };
-    if (/[وفبلك]/.test(prev) && (at < 2 || !AR_LETTER.test(src[at - 2]))) return { start: at - 1, end, glued: prev };
+    if (prev === undefined || !AR_LETTER.test(prev)) out.push({ start: at, end, glued: "" });
+    else if (/[وفبلك]/.test(prev) && (at < 2 || !AR_LETTER.test(src[at - 2]))) out.push({ start: at - 1, end, glued: prev });
   }
-  return null;
+  return out;
 }
+export const locateSpan = (src, ar) => locateAll(src, ar)[0] || null;
 
 /* a span is rewritten only if it is in the text AS WRITTEN, the English is Latin-only, and it SOUNDS like the Arabic letters (refusal(): no negation, number, loanword alone, ق ع ح خ).
    A run of ≥ 2 words is an English PHRASE: the single-loanword exception does not apply inside it. */
-export function applyRepair(paragraph, spans, { share = CHECK.share, floor = CHECK.floor } = {}) {
+export function applyRepair(paragraph, spans, { share = CHECK.repairShare, floor = CHECK.repairFloor } = {}) {
   const src = String(paragraph || ""), rejected = {}, found = [];
   const no = (r) => { rejected[r] = (rejected[r] || 0) + 1; };
   for (const s of spans || []) {
-    const ar = one(s.ar), en = one(s.en);
+    let ar = one(s.ar), en = one(s.en);
     if (!ar || !en) { no("empty"); continue; }
     if (!LATIN_ONLY.test(en)) { no("not-latin"); continue; }
-    if (/[A-Za-z]/.test(ar)) { no("already-latin"); continue; }
-    const loc = locateSpan(src, ar);
-    if (!loc) { no("not-in-text"); continue; }
+    if (/[A-Za-z]/.test(ar)) {                                                     // «السمول intestine» → «السمول» ↔ «small»: the English-letter words are taken out of both sides; a Latin word in the MIDDLE of the span cannot be trimmed
+      const t = trimMixed(ar, en);
+      if (!t) { no("already-latin"); continue; }
+      ({ ar, en } = t);
+    }
+    const locs = locateAll(src, ar);
+    if (!locs.length) { no("not-in-text"); continue; }
     const why = refusal(ar, en);
     if (why) { no(why); continue; }
-    const p = loc.glued || splitPrefix(ar, en).p;
-    found.push({ start: loc.start, end: loc.end, from: src.slice(loc.start, loc.end), to: p ? (p === "و" || p === "ف" ? `${p} ${en}` : `${p}ـ ${en}`) : en, why: "english-repaired" });
+    for (const loc of locs) {                                                       // the same spelling is the same word: every place where it stands
+      const p = loc.glued || splitPrefix(ar, en).p;
+      found.push({ start: loc.start, end: loc.end, from: src.slice(loc.start, loc.end), to: p ? (p === "و" || p === "ف" ? `${p} ${en}` : `${p}ـ ${en}`) : en, why: "english-repaired" });
+    }
   }
   const limit = Math.max(floor, Math.round((src.match(/\S+/g) || []).length * share));
-  let keep = found.sort((a, b) => a.start - b.start);
+  let keep = found.sort((a, b) => a.start - b.start || b.end - a.end);          // a longer span first: a span nested in it is the same words listed twice
   if (keep.length > limit) { rejected["over-the-cap"] = keep.length - limit; keep = keep.slice(0, limit); }
   let out = "", at = 0; const done = [];
-  for (const e of keep) { if (e.start < at) { no("overlap"); continue; } out += src.slice(at, e.start) + e.to; at = e.end; done.push(e); }
+  for (const e of keep) { if (e.start < at) { if (e.end <= at) no("nested"); else no("overlap"); continue; } out += src.slice(at, e.start) + e.to; at = e.end; done.push(e); }
   return { text: out + src.slice(at), edits: done.map(({ from, to, why }) => ({ from, to, why })), rejected };
 }
 
@@ -194,10 +212,10 @@ export async function askJson({ apiKey, model, body, signal, request = requestJs
 void arKey; void enKey; void keySim;
 
 /* ───────── the stage ───────── */
-export const CHECK_RUN = { repair: true, verify: true, maxRepair: 4, maxItems: CHECK.maxItems, deadlineMs: 45000, window: { padSecs: 20, tailSecs: 20, maxWindows: 6, maxWindowSecs: 60, maxShare: 1, timeoutMs: CHECK.timeoutMs } };
+export const CHECK_RUN = { repair: true, verify: true, repairAll: true, maxRepair: 8, maxItems: CHECK.maxItems, deadlineMs: 45000, window: { padSecs: 20, tailSecs: 20, maxWindows: 6, maxWindowSecs: 60, maxShare: 1, timeoutMs: CHECK.timeoutMs } };
 
 /* the check of ONE piece while the others are still being heard: one text request, one short clip, a shorter deadline */
-export const PIECE_RUN = { maxRepair: 1, maxItems: 5, deadlineMs: 30000, window: { maxWindows: 1 } };
+export const PIECE_RUN = { maxRepair: 2, maxItems: 5, deadlineMs: 30000, window: { maxWindows: 1 } };
 
 /* the text cut into segments of ≤ max characters at blank lines (or a space): [{ start, end }] over the ORIGINAL text, so an untouched segment is copied back exactly */
 export function segments(text, max = CHECK.maxRepairChars) {
@@ -231,7 +249,9 @@ export async function checkText({ text, pieces = null, terms = [], ask, clipFor,
   gone();
 
   if (o.repair && typeof ask === "function") {
-    const segs = segments(cur), targets = segs.filter((s) => arEnRunItems(cur.slice(s.start, s.end)).length).slice(0, o.maxRepair);
+    /* v4.08: asked for EVERY segment that holds Arabic speech.  The real run had «الماوس كافتي بروبر», «السمول»، «الجيجينم»، «سكند بارت أوف» in pieces where the closed-class detector (function words, -tion/-ing) found nothing, so nothing was asked. */
+    const hasArabic = (t) => (t.match(/[\u0600-\u06FF]{2,}/g) || []).length >= 8;
+    const segs = segments(cur), targets = segs.filter((s) => (o.repairAll === false ? arEnRunItems(cur.slice(s.start, s.end)).length > 0 : hasArabic(cur.slice(s.start, s.end)))).slice(0, o.maxRepair);
     const done = await Promise.all(targets.map(async (s) => {
       if (left() <= 0) { info.late++; return null; }
       const paragraph = cur.slice(s.start, s.end);

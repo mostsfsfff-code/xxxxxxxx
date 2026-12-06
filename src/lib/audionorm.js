@@ -79,10 +79,33 @@ function joinEdits(text, known) {
   return out;
 }
 
+/* v4.08 · ONE spelling per Latin word.  The real run wrote «GIt» in one piece and «GIT» in another (and the lecturer says «GIT»).  Words whose spellings differ only by case, when at least one spelling has a capital that is not the first letter
+   (an acronym or a mixed-case unit): an ALL-CAPS spelling of a short word (≤ 5 letters: an acronym) wins, then the student's own spelling, then the most frequent one.  «The»/«the», «Colon»/«colon» are never touched. */
+const LATIN_WORD = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{1,}(?![A-Za-z0-9])/g;
+function caseEdits(text, terms = []) {
+  const seen = new Map(), mine = new Set((terms || []).map((t) => String(t)));
+  for (const m of text.matchAll(LATIN_WORD)) {
+    const k = m[0].toLowerCase(), e = seen.get(k) || { forms: new Map(), at: [] };
+    e.forms.set(m[0], (e.forms.get(m[0]) || 0) + 1); e.at.push({ s: m.index, e: m.index + m[0].length, w: m[0] });
+    seen.set(k, e);
+  }
+  const edits = [];
+  for (const e of seen.values()) {
+    if (e.forms.size < 2) continue;
+    const forms = [...e.forms.keys()];
+    if (!forms.some((f) => /[A-Z]/.test(f.slice(1)))) continue;                 // only capital-first vs lower-case: ordinary writing
+    const owned = forms.find((f) => mine.has(f));
+    const caps = forms.filter((f) => /^[A-Z0-9]+$/.test(f) && f.length <= 5 && /[A-Z]{2,}/.test(f));
+    const best = caps.length ? caps.sort((a, b) => e.forms.get(b) - e.forms.get(a))[0] : owned || [...e.forms.entries()].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0][0];
+    for (const o of e.at) if (o.w !== best) edits.push({ start: o.s, end: o.e, to: best, why: "case" });
+  }
+  return edits;
+}
+
 export function normalizeSpelling(text, { terms = [] } = {}) {
   let src = String(text || "");
   const edits = [];
-  for (const pass of [glossEdits, abbrEdits, unitEdits, (t) => joinEdits(t, terms)]) {
+  for (const pass of [glossEdits, abbrEdits, unitEdits, (t) => joinEdits(t, terms), (t) => caseEdits(t, terms)]) {
     const found = pass(src).sort((a, b) => a.start - b.start).filter((e, i, all) => !i || e.start >= all[i - 1].end);
     for (const e of found) edits.push({ from: src.slice(e.start, e.end), to: e.to, why: e.why });
     src = applyEdits(src, found).text;

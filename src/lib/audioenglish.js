@@ -10,7 +10,7 @@
 import { requestJson } from "./jsonrequest.js";
 import { assertModel, clampLevel } from "./models.js";
 import { lintBody } from "./one-call.js";
-import { arKey, enKey, keySim, normAr, LOAN, ARABIC_ONLY } from "./audiophon.js";
+import { arKey, enKey, keySim, normAr, LOAN, ARABIC_ONLY, gapAfterArticle } from "./audiophon.js";
 import { BASE_DICT } from "./audiodict.js";
 
 export const ENGLISH = { maxBytes: 15 * 1024 * 1024, maxOut: 20000, timeoutMs: 120000, graceMs: 45000, minWords: 12, insertShare: 0.08, insertFloor: 6, maxTerms: 30, sim: 0.6, simLatin: 0.5, maxSpan: 6, maxGap: 30, maxCells: 4e7 };
@@ -251,7 +251,11 @@ export function mergeEnglish(draft, other, { terms = [] } = {}) {
 }
 
 /* how many places still look like a dropped word (an article with nothing after it that could take it) */
-export const loneArticles = (text) => (String(text || "").match(/(?<![\u0621-\u064A])(?:و|ف|ب)?ال(?:ـ)?(?![\u0621-\u064Aـ])(?!\s*[A-Za-z0-9])(?!\s*(?:و|ف|ب|ل|ك)?ال[\u0621-\u064A])/g) || []).length;      // v4.08: «الـ السنان» is the lecturer restarting the word, not a dropped one
+export function loneArticles(text) {
+  const src = String(text || ""); let n = 0;
+  for (const m of src.matchAll(/(?<![\u0621-\u064A])(?:و|ف|ب)?ال(?:ـ)?(?![\u0621-\u064Aـ])/g)) if (gapAfterArticle(src.slice(m.index + m[0].length))) n++;      // v4.08: only a real gap (see gapAfterArticle): a hesitation or a restart is not a dropped word
+  return n;
+}
 
 /* one request for one piece; it needs no draft, so it can run beside the first hearing.  `audio` = an inlineData part.  → { text, usage } ; throws what requestJson throws. */
 export async function hearEnglish({ apiKey, model, audio, terms = [], signal, request = requestJson }) {

@@ -110,6 +110,22 @@ const histBound = (ha, hb) => { let d = 0; for (let i = 0; i < NL; i++) d += ha[
    Curated spellings (the dictionary's own aliases) are matched before this. */
 export const ARABIC_ONLY = /[قعحخ]/;
 
+/* v4.08 · a detached article («ال» / «الـ» with a space after it) is a GAP only when what follows cannot be its noun: the end of the text, a punctuation mark, an ordinary function word («اسمها ال دي بتبني»), or a verb form («ال بتبني»).
+   Before a content word («الـ مرض ده», «الـ جسمنا», «الـ غدة») it is the lecturer hesitating; before another «ال…» word («الـ السنان», «الـ الغدد») it is a restart; before an English word the English word IS the noun.
+   `next` = the text after the article. */
+export function gapAfterArticle(next) {
+  const m = /^[ \t\u00A0]*([^\s]*)/.exec(String(next || ""));
+  const w = m ? m[1] : "";
+  if (!w || /^[.,;:!?؟،…\-–—)\]»"']/.test(w) || /[\r\n]/.test(String(next || "").slice(0, (m ? m[0].length : 0)))) return true;     // nothing / punctuation / a new line
+  if (/^[A-Za-z0-9]/.test(w)) return false;                                         // the English noun
+  const n = normAr(w.replace(/[^\u0621-\u064A]/g, ""));          // letters only: «دي،» is «دي»
+  if (!n) return true;
+  if (/^(?:و|ف|ب|ل|ك)?ال[\u0621-\u064A]/.test(n)) return false;                   // a restart
+  if (COMMON.has(n)) return true;                                                    // a function word cannot be the noun
+  if (/^(?:بي|بت|بن|هي|هت|هن|مش|ما|لم|لن)[\u0621-\u064A]{2,}/.test(n)) return true;   // a verb form
+  return false;                                                                      // a content word: a hesitation
+}
+
 /* ordinary Arabic words (classroom Egyptian + MSA) that may never START or END a window: they are Arabic, whatever they sound like */
 const COMMON = new Set(("في من علي الي عن ان انه انها اللي ده دي دول ايه ازاي ليه لما لو لان بس كده كدا يعني طيب خلاص بعد قبل بين مع عند كل بعض كمان تاني اول اخر هنا هناك هو هي هم احنا انا انت " +
   "حاجه حاجات زي مثل لازم ممكن يكون كان كانت بيكون نقول قول قال شوف شوفوا تعالوا خلينا يلا اه لا ايوه نعم طب ماشي تمام صح غلط كويس حلو كبير صغير كتير قليل شويه دلوقتي النهارده بكره " +

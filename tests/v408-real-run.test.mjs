@@ -107,3 +107,61 @@ test("a one-word Latin overlap at a hard cut («… حرف الـ J.» + «j. أ
   assert.deepEqual(overlapWords("ده كلام عادي بس تمام تمام", "تمام ده كلام تاني"), { drop: 0 });
   assert.ok(stitchChunks([prev, next], [0]).includes("j."), "a boundary that was NOT overlapped is joined as it is");
 });
+
+/* ── the SECOND real run: a 40-minute calcium lecture, 8 pieces. `check {... "rejected":{"not-in-text":37,"nested":1}}` and «12 مكان فيه ال من غير كلمة» ── */
+import { gapAfterArticle } from "../src/lib/audiophon.js";
+
+test("«الـ» before a content word is the lecturer hesitating, before another «ال…» word a restart; only a real gap counts (the real sentences of the run)", () => {
+  const hesitation = [
+    "المشكلة في عمليات استئصال الغدة الدرقية بالخطأ بساعات بتتشال الـ الغدد الجارات درقية",
+    "في 4 غدد صغيرين زي العدساية، دي اسمها الـ غدة الدرقية أو الـ parathyroid gland",
+    "بيجيله الـ المريض ده تشنجات شديدة في العضلات",
+    "بص كده اللي ورا لو إنت عايز تشوف الـ مرض ده بيعمل إيه",
+    "ما ينفعش خالص لأن جسمنا الـ جسمنا مش هيستفيد منه حاجة",
+    "الغدد الـ phosphorus ده بيعمل إيه",
+  ];
+  for (const t of hesitation) { assert.equal(loneArticles(t), 0, t); assert.deepEqual(U.loneArticleItems(t), [], t); }
+  const gap = ["اسمها ال دي بتبني العظم", "واللي بتهده ال طيب، الـ calcium ده", "هو بيقول ال بتبني العظم", "انتهى الكلام بالـ", "قال الـ\n\nوبعدين"];
+  for (const t of gap) assert.ok(loneArticles(t) >= 1, t);
+  assert.equal(loneArticles("اسمها ال دي، واللي بتهده ال طيب، الـ calcium ده"), 2);
+  assert.equal(gapAfterArticle("دي،"), true, "an Arabic comma is not a letter");
+  assert.equal(gapAfterArticle(" مرض ده"), false);
+  assert.equal(gapAfterArticle(""), true);
+});
+
+test("the model gives «ديبوزيشن اوف» for «الديبوزيشن اوف» and «بلود كالسيوم ليفل» for «البلود كالسيوم ليفل»: the attached article is part of the word, not a reason for `not-in-text`", () => {
+  const t = "على الـ bone هيزود الديبوزيشن اوف كالسيوم وبيزود البلود كالسيوم ليفل وبالديبوزيشن كمان";
+  const hit = (ar) => C.locateAll(t, ar).map((l) => [t.slice(l.start, l.end), l.glued]);
+  assert.deepEqual(hit("ديبوزيشن اوف"), [["الديبوزيشن اوف", "ال"]]);
+  assert.deepEqual(hit("بلود كالسيوم ليفل"), [["البلود كالسيوم ليفل", "ال"]]);
+  assert.deepEqual(hit("ديبوزيشن"), [["الديبوزيشن", "ال"], ["وبالديبوزيشن", "وبال"]]);
+  assert.deepEqual(C.locateAll("اثرو", "ثرو"), [], "a letter that is not a prefix is part of another word");
+  assert.deepEqual(C.locateAll("ثروات", "ثرو"), []);
+  assert.deepEqual(C.locateAll("كلام إزاي كده", "ازاي").map((l) => l.start), [5], "hamza and the letters the model normalises");
+  assert.deepEqual(C.locateAll("كلام\n  كتير   جدا", "كلام كتير جدا").length, 1, "white space between words is folded");
+  const r = C.applyRepair(t, [{ ar: "ديبوزيشن اوف", en: "deposition of" }, { ar: "بلود كالسيوم ليفل", en: "blood calcium level" }]);
+  assert.match(r.text, /الـ deposition of كالسيوم/); assert.match(r.text, /الـ blood calcium level/);
+  assert.equal(r.rejected["not-in-text"], undefined);
+});
+
+test("a mixed span with an English word in the MIDDLE («ديبوزيشن of كالسيوم») is split at the English anchor; a loanword stays Arabic", () => {
+  assert.deepEqual(C.splitMixed("ديبوزيشن of كالسيوم", "deposition of calcium"), [{ ar: "ديبوزيشن", en: "deposition" }, { ar: "كالسيوم", en: "calcium" }]);
+  assert.deepEqual(C.splitMixed("السمول intestine", "small intestine"), [{ ar: "السمول", en: "small" }]);
+  assert.equal(C.splitMixed("كالسيوم of سمول", "calcium of"), null, "an Arabic run with no English to pair with");
+  assert.equal(C.splitMixed("large intestine اللارج", "large intestine"), null);
+  assert.equal(C.splitMixed("a b", "x y"), null, "an anchor that is not in the English");
+  const t = "هيزود الـ ديبوزيشن of كالسيوم وكمان السمول intestine";
+  const r = C.applyRepair(t, [{ ar: "ديبوزيشن of كالسيوم", en: "deposition of calcium" }, { ar: "السمول intestine", en: "small intestine" }]);
+  assert.equal(r.text, "هيزود الـ deposition of كالسيوم وكمان الـ small intestine");
+  assert.equal(r.rejected.loanword, 1);
+});
+
+test("the stage with the real run's shape: 40 spans, most of them without the article: nearly all are found now", async () => {
+  const words = ["ديبوزيشن", "ريسوربشن", "هوميوستيزيس", "ريتينشن", "موبيليزيشن", "ديفيشنسي", "اكسايتابيليتي", "كالسيفيكيشن"];
+  const ens = ["deposition", "resorption", "homeostasis", "retention", "mobilization", "deficiency", "excitability", "calcification"];
+  const text = words.map((w, i) => `وبعدين الـ ${w} بتاع الحالة رقم ${i} بيحصل`).join(" ") + " والمريض بيتعامل مع كلام عربي كتير جدا في المحاضرة دي كلها";
+  const spans = words.map((w, i) => ({ ar: w, en: ens[i] }));
+  const r = await C.checkText({ text, ask: async () => ({ text: JSON.stringify({ spans }) }), opts: { verify: false } });
+  assert.ok(r.info.repairEdits >= 6, JSON.stringify(r.info));
+  assert.ok((r.info.rejected["not-in-text"] || 0) <= 1);
+});

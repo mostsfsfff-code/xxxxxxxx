@@ -10,6 +10,18 @@ What the real report and transcript showed, and the root fix for each (tests/v40
 | «1 مكان فيه ال من غير كلمة» | «بين الـ السنان»: the lecturer restarts the word; the detector counted it as a dropped word | `audioenglish.js` and `audiosuspect.js`: «الـ» followed by another «ال…» word is a restart, not a gap |
 | «الشكل الـ **Bolus** ده … فقاقيع» (bubbles) | the glossary of the first pieces (which had really said «bolus») pulled a later piece towards it — a hypothesis from the log (`glossary: true` in the pieces where it appears), not proven | `audiosuspect.js`: «bolus ↔ bubbles» is asked of the audio (a high-stake pair) |
 
+**Second real run (40-minute calcium lecture, 8 pieces)** — two more root causes found in its log:
+
+| Seen in the run | Root cause | Fix |
+|---|---|---|
+| `check … "rejected":{"not-in-text":37}`: the model proposed 37 repairs, one was applied | the model hands back «ديبوزيشن اوف» for the written «الديبوزيشن اوف» (it drops the attached article) and normalises letters; the guard searched the exact text with only a one-letter prefix allowed | `audiocheck.js` `locateAll`: found on normalised letters (hamza, ى/ي, ة/ه, tatweel, white space); an attached prefix (و ف ب ل ك، ال، وال، بال، لل) is part of the word and stays Arabic («الـ deposition of …») |
+| English written around an English word inside one span («ديبوزيشن of كالسيوم») refused as `already-latin` | the span holds an English-letter word in the middle | `splitMixed`: the English-letter words are anchors; each Arabic-letter run is paired with the English between the same anchors (a loanword such as كالسيوم stays Arabic) |
+| «فيه 12 مكان فيه ال من غير كلمة بعدها» | the detector counted every detached «الـ»: «الـ غدة», «الـ مرض ده», «الـ جسمنا» (the lecturer hesitating before a content word) and «الـ الغدد» (a restart) | `audiophon.js` `gapAfterArticle`: a detached article is a gap only before the end / punctuation / an ordinary function word / a verb form; the same rule feeds the review counter and the pointed check |
+| «…حرف الـ J.» + «j. أجزاءها…» (a doubled letter at a piece boundary, first run) | a one-word overlap was below the 2-word minimum | `audiochunks.js`: on a boundary that WAS overlapped, one identical Latin word at the join is the overlap itself |
+
+Also visible in this log (not a defect): pieces 2–3 finished at 24 s and 32 s while packing finished at 33 s — streaming works on a real device.
+Not fixed, and why: a stretch in the middle of the lecture is gibberish («سفسنة أولى متمرفعة، نايت دي»: the lecturer scolding a student, misheard); nothing in the text can tell it from speech, and inventing a replacement is exactly what must not happen. The end «في ناس كانت» is flagged correctly (the audio ends mid-sentence).
+
 Not changed on purpose: the second hearing's `too-many-additions: 62` (the guard is working: it refused them), the verify answers `same-as-draft` (the audio agreed with the draft).
 Still unknown: whether the repaired English is right on the real audio (the model decides what a span means; the sound guard only checks that it sounds alike).
 

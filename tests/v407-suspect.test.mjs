@@ -72,7 +72,7 @@ test("suspectItems: strongest first, no overlaps, capped, kinds selectable, posi
   assert.deepEqual(all.map((x) => x.kind), ["lone_al", "term_choice", "ar_en_run"]);
   all.forEach((x, i) => { assert.equal(x.id, i); assert.ok(x.start >= 0 && x.end <= t.length && x.end > x.start - 1); });
   assert.deepEqual(U.suspectItems(t, { terms: ["Tetany"], kinds: ["term_choice"] }).map((x) => x.kind), ["term_choice"]);
-  assert.equal(U.suspectItems("ال ".repeat(40), { maxItems: 5 }).length, 5);
+  assert.equal(U.suspectItems("ال دي بتبني ".repeat(40), { maxItems: 5 }).length, 5);
   assert.deepEqual(U.suspectItems("", {}), []);
 });
 

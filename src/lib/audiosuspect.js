@@ -1,7 +1,7 @@
 /* ───────────── v4.07 · local detectors: WHERE a transcript is worth a second look (no request, no token) ─────────────
    Pure and dependency-light.  Every detector only POINTS at a place; none edits the text.  The places become pointed questions for audiocheck.js.
    Honest limits: these are heuristics, they have never been measured against a human reference, and the thresholds are first guesses to be tuned with `npm run asr:eval`. */
-import { normAr } from "./audiophon.js";
+import { normAr, gapAfterArticle } from "./audiophon.js";
 
 export const SUSPECT = { maxItems: 12, ctxBefore: 10, ctxAfter: 6, perPair: 2, minLatin: 5, maxDist: 2, sparseRatio: 0.7, minSparseWords: 60 };
 
@@ -33,7 +33,8 @@ export function loneArticleItems(text) {
     const k = ak(toks[i].w);
     if (!/^(?:و|ف|ب|ل|ك)?ال$/.test(k)) continue;
     const nx = toks[i + 1];
-    if (nx && (nx.s === toks[i].e || isLatin(nx.w) || /^(?:و|ف|ب|ل|ك)?ال[\u0621-\u064A]/.test(ak(nx.w)) || /^(?:و|ف|ب|ل|ك)?ال[\u0621-\u064A]/.test(nx.w))) continue;      // glued, an English noun, or a restart («الـ السنان»)       // «الـ» glued to its word, or «الـ Calcitonin»: the English noun IS the noun
+    if (nx && nx.s === toks[i].e) continue;                                    // «الـ» glued to its word
+    if (!gapAfterArticle(src.slice(toks[i].e))) continue;                       // a hesitation, a restart or an English noun is not a gap (audiophon.gapAfterArticle)       // «الـ» glued to its word, or «الـ Calcitonin»: the English noun IS the noun
     out.push({ kind: "lone_al", span: toks[i].w, start: toks[i].s, end: toks[i].e, ...around(src, toks, i, i) });
   }
   return out;

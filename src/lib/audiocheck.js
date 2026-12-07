@@ -121,7 +121,7 @@ export function applyVerdicts(text, items, verdicts, { share = CHECK.share, floo
 /* ───────── REPAIR (text only) ───────── */
 export const REPAIR_SYSTEM = `Below is a paragraph of a lecture transcript in Egyptian Arabic mixed with English. Some English words or whole English phrases were written in Arabic letters, for example "ماوس كافتي بروبر" for "mouth cavity proper" or "السمول انتستين" for "small intestine".
 List each such place: "ar" = the exact substring as written, made only of Arabic-letter words (never put an English-letter word inside "ar"); "en" = the English it represents, in English letters only.
-List every English word that is written in Arabic letters, medical or everyday. Do not list real Arabic words, Arabic names, or loanwords normally written in Arabic (كالسيوم، هرمون، فيتامين). If unsure, skip it.
+List every English word that is written in Arabic letters, medical or everyday. Copy "ar" exactly as it stands in the paragraph, keeping an attached article (ال) or prefix letter. Do not list real Arabic words, Arabic names, or loanwords normally written in Arabic (كالسيوم، هرمون، فيتامين). If unsure, skip it.
 Return JSON only.`;
 export const REPAIR_SCHEMA = Object.freeze({
   type: "OBJECT",
@@ -158,16 +158,56 @@ export function trimMixed(ar, en) {
   return { ar: a.join(" "), en: e.join(" ") };
 }
 
+/* v4.08 · «ديبوزيشن of كالسيوم» ↔ «deposition of calcium»: English-letter words anywhere in `ar` are anchors; the Arabic-letter runs between them are paired with the English words between the same anchors.
+   → [{ ar, en }] (Arabic-only runs) | null when an anchor is not found in `en` in the same order, or a run has no English to pair with.  trimMixed is the special case with anchors at the ends. */
+export function splitMixed(ar, en) {
+  const a = one(ar).split(" "), e = one(en).split(" ");
+  const isL = (w) => /^[A-Za-z][A-Za-z0-9'’-]*$/.test(w), same = (x, y) => x.toLowerCase() === y.toLowerCase();
+  const out = []; let run = [], ep = 0;
+  const close = (upto) => {
+    const eng = e.slice(ep, upto);
+    if (run.length ? !eng.length : eng.length) return false;
+    if (run.length) out.push({ ar: run.join(" "), en: eng.join(" ") });
+    run = []; return true;
+  };
+  for (const w of a) {
+    if (!isL(w)) { run.push(w); continue; }
+    let k = -1; for (let i = ep; i < e.length; i++) if (same(e[i], w)) { k = i; break; }
+    if (k < 0 || !close(k)) return null;
+    ep = k + 1;
+  }
+  if (!close(e.length)) return null;
+  return out.length ? out : null;
+}
+
 /* where `ar` stands in `src` as WHOLE words: → { start, end, glued } ; `glued` = a one-letter Arabic prefix (و ف ب ل ك) that is written against the first word and stays Arabic */
 const AR_LETTER = /[\u0621-\u064Aـ]/;
+/* the text with the letters the model normalises (hamza, ى/ي, ة/ه, tatweel, diacritics) and runs of white space folded, and the original index of every kept character */
+function normMap(src) {
+  let n = ""; const map = [];
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === "ـ") continue;
+    if (/\s/.test(c)) { if (n.endsWith(" ")) continue; n += " "; map.push(i); continue; }
+    for (const y of normAr(c)) { n += y; map.push(i); }
+  }
+  return { n, map };
+}
+const PREFIX_OK = /^(?:[وف])?(?:(?:[بلك])?(?:ال)?|لل)$/;
+/* v4.08 · the real runs showed `not-in-text: 37`: the model hands back «ديبوزيشن اوف» for «الديبوزيشن اوف» (it drops the attached article) and «ازاي» for «إزاي» (it normalises the letters).
+   Where `ar` stands in `src` as WHOLE words, found on the normalised letters; a one-to-three-letter Arabic prefix written against the first word (و ف ب ل ك، ال، وال، بال، لل) is part of the word and stays Arabic.
+   → [{ start, end, glued }] in the coordinates of `src`; `glued` = that prefix (as normalised). */
 export function locateAll(src, ar) {
+  const { n, map } = normMap(src), needle = normMap(one(ar)).n.trim();
   const out = [];
-  for (let at = src.indexOf(ar); at >= 0; at = src.indexOf(ar, at + 1)) {
-    const end = at + ar.length;
-    if (end < src.length && AR_LETTER.test(src[end])) continue;                      // the span ends inside a longer word
-    const prev = src[at - 1];
-    if (prev === undefined || !AR_LETTER.test(prev)) out.push({ start: at, end, glued: "" });
-    else if (/[وفبلك]/.test(prev) && (at < 2 || !AR_LETTER.test(src[at - 2]))) out.push({ start: at - 1, end, glued: prev });
+  if (!needle) return out;
+  for (let at = n.indexOf(needle); at >= 0; at = n.indexOf(needle, at + 1)) {
+    const end = at + needle.length;
+    if (end < n.length && /[\u0621-\u064A]/.test(n[end])) continue;                    // the span ends inside a longer word
+    let ws = at; while (ws > 0 && /[\u0621-\u064A]/.test(n[ws - 1])) ws--;           // the start of the word the span begins in
+    const prefix = n.slice(ws, at);
+    if (prefix && !PREFIX_OK.test(prefix)) continue;
+    out.push({ start: map[ws], end: map[end - 1] + 1, glued: prefix });
   }
   return out;
 }
@@ -178,14 +218,17 @@ export const locateSpan = (src, ar) => locateAll(src, ar)[0] || null;
 export function applyRepair(paragraph, spans, { share = CHECK.repairShare, floor = CHECK.repairFloor } = {}) {
   const src = String(paragraph || ""), rejected = {}, found = [];
   const no = (r) => { rejected[r] = (rejected[r] || 0) + 1; };
-  for (const s of spans || []) {
+  const pending = [...(spans || [])];
+  for (let q = 0; q < pending.length; q++) {
+    const s = pending[q];
     let ar = one(s.ar), en = one(s.en);
     if (!ar || !en) { no("empty"); continue; }
     if (!LATIN_ONLY.test(en)) { no("not-latin"); continue; }
-    if (/[A-Za-z]/.test(ar)) {                                                     // «السمول intestine» → «السمول» ↔ «small»: the English-letter words are taken out of both sides; a Latin word in the MIDDLE of the span cannot be trimmed
-      const t = trimMixed(ar, en);
-      if (!t) { no("already-latin"); continue; }
-      ({ ar, en } = t);
+    if (/[A-Za-z]/.test(ar)) {                                                     // «السمول intestine» / «ديبوزيشن of كالسيوم»: each Arabic-letter run is a span of its own, paired with the English between the same English-letter anchors
+      const parts = splitMixed(ar, en);
+      if (!parts) { no("already-latin"); continue; }
+      for (const part of parts) pending.push(part);
+      continue;
     }
     const locs = locateAll(src, ar);
     if (!locs.length) { no("not-in-text"); continue; }

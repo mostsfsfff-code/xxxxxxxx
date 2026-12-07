@@ -119,9 +119,10 @@ export function applyVerdicts(text, items, verdicts, { share = CHECK.share, floo
 }
 
 /* ───────── REPAIR (text only) ───────── */
-export const REPAIR_SYSTEM = `Below is a paragraph of a lecture transcript in Egyptian Arabic mixed with English. Some English words or whole English phrases were written in Arabic letters, for example "ماوس كافتي بروبر" for "mouth cavity proper" or "السمول انتستين" for "small intestine".
+export const REPAIR_SYSTEM = `Below is a paragraph of a lecture transcript in Egyptian Arabic mixed with English. Some English words or whole English phrases were written in Arabic letters, for example "ماوس كافتي بروبر" for "mouth cavity proper", "السمول انتستين" for "small intestine", "سومنولينس" for "somnolence", "ديبيرسيد ريفليكسس" for "depressed reflexes", "ميوكوبورتين" for "mucoprotein".
 List each such place: "ar" = the exact substring as written, made only of Arabic-letter words (never put an English-letter word inside "ar"); "en" = the English it represents, in English letters only.
-List every English word that is written in Arabic letters, medical or everyday. Copy "ar" exactly as it stands in the paragraph, keeping an attached article (ال) or prefix letter. Do not list real Arabic words, Arabic names, or loanwords normally written in Arabic (كالسيوم، هرمون، فيتامين). If unsure, skip it.
+List every English word that is written in Arabic letters, medical or everyday. Copy "ar" exactly as it stands in the paragraph, keeping an attached article (ال) or prefix letter.
+Medical and scientific terms written phonetically are the usual case: list them even when the term is rare or you are not completely sure, the app checks that the sound matches. Do not list real Arabic words, Arabic names, or loanwords normally written in Arabic (كالسيوم، هرمون، فيتامين). If a word is plainly Arabic, skip it.
 Return JSON only.`;
 export const REPAIR_SCHEMA = Object.freeze({
   type: "OBJECT",

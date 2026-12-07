@@ -42,6 +42,7 @@ import { cutLoops, createLoopDetector } from "./audioloop.js";
 import { normalizeSpelling, reviewSpans, endLooksCut, thinPieces } from "./audionorm.js";
 import { verifyByEar, verifyOn, VERIFY, loadPieces, cutPackets } from "./audioverify.js";
 import { suspectItems, sparsePieces, speechSecs, countWords } from "./audiosuspect.js";
+import { filterOffTopic, offTopicOn } from "./audiooffTopic.js";
 import { checkText, checkOn, buildRepairBody, buildVerifyBody, askJson, PIECE_RUN } from "./audiocheck.js";
 import { pickPrompts } from "./audioprompt.js";
 import { termsFlag, streamFlag, englishFlag } from "./audioflags.js";
@@ -842,6 +843,21 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     } catch (e) { if (e && e.name === "AbortError") throw e; d.log("audio-check", { failed: String((e && e.message) || e).slice(0, 100) }); }
   }
 
+  /* v4.09 · ON by default ("clinix:audio:offtopic" = "0" turns it off): classroom talk (taking names, «اطلع بره», a quarrel with a student, the platform and the exam dates) is not the lecture and is taken out HERE, after
+     every other step, locally and in milliseconds (audiooffTopic.js).  Nothing is lost: `heard` keeps the first hearing, each removal is an entry of `edits` (why: "off-topic") and the student is told how many sentences went. */
+  let offTopic = null;
+  if ((d.offTopic === undefined ? offTopicOn() : d.offTopic) && hasSpeech(text)) {
+    try {
+      const r = filterOffTopic(text, { terms });
+      if (r.removed.length && hasSpeech(r.text)) {
+        text = r.text;
+        edits = edits.concat(r.removed.map((x) => ({ from: x.text.slice(0, 240), to: "", why: "off-topic" })));
+        offTopic = { n: r.removed.length, words: r.words };
+        d.log("audio-offtopic", offTopic);
+      } else if (r.skipped === "too-much") d.log("audio-offtopic", { skipped: "too-much" });
+    } catch (e) { d.log("audio-offtopic", { failed: String((e && e.message) || e).slice(0, 80) }); }
+  }
+
   /* v3.96 · what text alone can tell: places to check by ear, and signs that something is missing */
   let review = [], checks = { endCut: "", thin: [], noFinish: stats.noFinish };
   try {
@@ -869,6 +885,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   if (stats.failedParts.length) checks = { ...checks, failedParts: stats.failedParts };
   const lone = loneArticles(text);
   if (lone) checks = { ...checks, loneArticles: lone };
+  if (offTopic) checks = { ...checks, offTopic };
   const extra = { ...(text !== heard ? { heard } : {}), edits, review, checks };
   const rec = { text, ...extra, via: res.via, at: Date.now() };
   const incomplete = stats.incomplete > 0 || stats.failedParts.length > 0;

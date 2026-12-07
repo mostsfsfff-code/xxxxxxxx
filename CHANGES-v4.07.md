@@ -1,3 +1,17 @@
+# v4.09 · classroom talk is taken out of the transcript (and what the third real run showed)
+
+Asked for: «لماذا أكتب في التفريغ عركة الدكتور مع أحد الطلبة؟ الكلام اللي ملوش لازمة يتفلتر بسرعة جدًا».  `src/lib/audiooffTopic.js`, wired after every other step in `audio.js`; ON by default, `localStorage "clinix:audio:offtopic" = "0"` turns it off (the legacy test seam keeps it off for the older tests).
+
+* **Fast and safe by construction:** local, a few milliseconds, **no request, no model**; the filter works on a lexicon of classroom-MANAGEMENT cues (never of topics).  Three kinds: management («اطلع بره», «ما أسمعش صوت», «هاخد اسمكم», «الباب يفوت»), banter with a student («الواد اللي قاعد ورا … يا واد», «قوم ياض») and administration (the platform, exam dates, times and the number of questions: **two different administrative cues in one sentence**; one cue, such as «هيجي في الامتحان», is an exam hint and stays).
+* **Never at the lecture's expense:** a clause that holds an English term, a word of the student's files, or a medical/nursing noun in Arabic (matched as a word) is never removed (so «قوم المريض على جنبه», «اقعد المريض», «اطلع النبض» are teaching and stay); a filler right BEFORE a cue («صح؟», «تمام؟») closes the teaching sentence before it and stays; if more than 30 % of the text would go, nothing goes.
+* **Reversible and visible:** the first hearing stays in `heard` (the «النص قبل التوحيد» button), every removal is an entry in `edits` (`why: "off-topic"`), the student sees «اتشال N جملة مش من الشرح…», and the report holds only the count.
+* **Measured on sentences from the real runs** (tests/fixtures/v409-lecture-*.json; tests/v409-offtopic.test.mjs): anatomy, calcium and thyroid lectures — **0 teaching sentences touched** in all three, and the pure-teaching text of the three lectures comes back byte for byte; about 65 % (anatomy), 66 % (thyroid) and 29 % (calcium) of the talk's words are removed.  The rest stays: it is talk the lexicon does not know (e.g. the gibberish «سفسنة أولى متمرفعة»).  Add cues as new lectures show them; this is a heuristic, not a classifier.
+
+What the third real run (a 46-minute thyroid lecture, 10 pieces, **79 s end to end**: packing 37 s overlapped with the transcription) showed besides the talk:
+* several pieces came back with `repairEdits: 0` although they hold «بافسنس», «سومنولينس», «مينتل سلجيش», «ديبيرسيد ريفليكسس», «ميوكوبورتين»: the repair instruction told the model to skip when unsure; it now names five such terms, asks for the rare ones too ("the app checks that the sound matches") and keeps the loanword exception.  **Unmeasured:** whether the model now lists them;
+* one repair request hit «Google busy» on the 3.5 Lite engine: the text went on unchanged and the next request used the other engine (as designed);
+* the lonely-article note («6 مكان») counted restarts such as «الـ الغدة»: fixed in v4.08.
+
 # v4.08 · fixes from the FIRST REAL RUN (22-minute anatomy lecture, 5 pieces) — included in this package
 
 What the real report and transcript showed, and the root fix for each (tests/v408-real-run.test.mjs uses the real sentences):

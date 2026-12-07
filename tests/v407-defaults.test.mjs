@@ -21,7 +21,7 @@ const reset = () => { window.localStorage.clear(); Q.__resetQuota(); R.__resetRo
 
 test("the production defaults: prompt v407 · check ON · stream ON · positional terms ON · second hearing «suspect»", () => {
   reset();
-  assert.equal(F.promptFlag(), "v407"); assert.equal(F.checkFlag(), true); assert.equal(F.streamFlag(), true); assert.equal(F.termsFlag(), true); assert.equal(F.englishFlag(), "suspect");
+  assert.equal(F.promptFlag(), "v407"); assert.equal(F.checkFlag(), true); assert.equal(F.streamFlag(), true); assert.equal(F.termsFlag(), true); assert.equal(F.englishFlag(), "suspect"); assert.equal(F.offTopicFlag(), true);
   assert.equal(P.promptMode(), "v407"); assert.equal(C.checkOn(), true); assert.equal(A.streamOn(), true); assert.equal(A.termsPosOn(), true); assert.equal(D.englishMode(), "suspect");
 });
 
@@ -184,7 +184,7 @@ test("rollback, one switch at a time: each one brings the pre-v4.07 behaviour ba
 
 test("all the switches off = the v4.06.1 pipeline: no check, no streaming, no second hearing, the v4.00 text", async () => {
   const e = env();
-  for (const [k, v] of [["prompt", "v400"], ["check", "0"], ["stream", "0"], ["terms", "all"], ["english", "off"]]) window.localStorage.setItem(F.FLAG_KEYS[k], v);
+  for (const [k, v] of [["prompt", "v400"], ["check", "0"], ["stream", "0"], ["terms", "all"], ["english", "off"], ["offtopic", "0"]]) window.localStorage.setItem(F.FLAG_KEYS[k], v);
   const r = await e.go();
   assert.equal(e.asks.length, 0); assert.equal(e.seconds.length, 0);
   assert.ok(e.events.indexOf("run-0") > e.events.indexOf("pack-done"));

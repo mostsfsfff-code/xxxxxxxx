@@ -110,6 +110,11 @@ const histBound = (ha, hb) => { let d = 0; for (let i = 0; i < NL; i++) d += ha[
    Curated spellings (the dictionary's own aliases) are matched before this. */
 export const ARABIC_ONLY = /[قعحخ]/;
 
+/* v4.10 · ordinary Arabic words that are ALSO how the lecturer's English sounds in Arabic letters: «بلد» (a country) for «blood», «رايت» (I saw) for «right», «تو» (just now) for «two».
+   They become English only when an English word stands right next to them («بلد deoxygenated», «رايت atrium»). */
+export const HOMOGRAPH = new Set(["بلد", "رايت", "تو"].map((w) => normAr(w)));
+export function nearLatin(src, s, e) { return /[A-Za-z]{3,}[\s\u0640]*(?:[\u0621-\u064A]{1,3}[\s\u0640]+)?$/.test(src.slice(Math.max(0, s - 40), s)) || /^[\s\u0640]*(?:[\u0621-\u064A]{1,3}[\s\u0640]+){0,2}[A-Za-z]{3,}/.test(src.slice(e, e + 40)); }
+
 /* v4.08 · a detached article («ال» / «الـ» with a space after it) is a GAP only when what follows cannot be its noun: the end of the text, a punctuation mark, an ordinary function word («اسمها ال دي بتبني»), or a verb form («ال بتبني»).
    Before a content word («الـ مرض ده», «الـ جسمنا», «الـ غدة») it is the lecturer hesitating; before another «ال…» word («الـ السنان», «الـ الغدد») it is a restart; before an English word the English word IS the noun.
    `next` = the text after the article. */
@@ -222,14 +227,17 @@ export function createCorrector({ extra = [], ctxTerms = [], dict = BASE_DICT } 
         if (n > 1) { if (!joined(j - 1, j) || !toks[j].n) break; last = j; }
         if (++windows > maxWindows) break;
         const first = toks[i], lastTok = toks[j];
+        const stem = first.n.replace(/^(?:و|ف)?(?:ب|ل|ك)?(?:ال)?/, "") || first.n;        // v4.10: «وأنتم» is «و» + «أنتم»: the ordinary-word and length checks look at the stem, whatever prefix was glued
+        if (n === 1 && COMMON.has(stem)) break;
         const variants = [{ p: "", rest: first.n, pen: 0 }];
-        for (const p of PREFIXES) if (first.n.startsWith(p) && first.n.length - p.length >= 3) variants.push({ p, rest: first.n.slice(p.length), pen: isArticle(p) ? 0.01 : PHON.prefixPenalty });
+        for (const p of PREFIXES) if (first.n.startsWith(p) && first.n.length - p.length >= 2) variants.push({ p, rest: first.n.slice(p.length), pen: isArticle(p) ? 0.01 : PHON.prefixPenalty });
         const tail = []; for (let q = i + 1; q <= j; q++) tail.push(toks[q].n);
         let best = null;
         for (const v of variants) {
           const phrase = [v.rest, ...tail].join(" ");
           const al = idx.aliasMap.get(phrase);
           if (al) { best = { sim: 1, row: al, v, alias: true, cands: [{ row: al, sim: 1 }] }; break; }
+          if (v.rest.length < 3) continue;                       // v4.10: a two-letter rest («تو» after «وال») is looked up as an alias only
           if (ARABIC_ONLY.test(phrase)) continue;                // v4.04: «قلنا» is not «Colon», whatever the sound keys say
           if (COMMON.has(v.rest) && n === 1) continue;
           const key = collapse([v.rest, ...tail].map(arKey).join(""));
@@ -244,8 +252,9 @@ export function createCorrector({ extra = [], ctxTerms = [], dict = BASE_DICT } 
         if (!best) continue;
         if (!best.alias && n === 1) {                           // v4.08: «انتم» (4 letters) and «اناتومي» (7 letters) have the same sound key «ntm»; only the second is «Anatomy»: for a long English word the Arabic spelling must have ≥ 60 % of its letters
           const enLetters = best.row.en.replace(/[^A-Za-z]/g, "").length;
-          if (enLetters >= 6 && best.v.rest.length < enLetters * 0.6) continue;
+          if (enLetters >= 6 && Math.min(best.v.rest.length, stem.length) < enLetters * 0.6) continue;
         }
+        if (n === 1 && best && HOMOGRAPH.has(best.v.rest) && !nearLatin(src, first.s, lastTok.e)) continue;      // v4.10: «بلد» (a country) and «رايت» (I saw) are English («blood», «right») only next to an English word
         if (!best.alias && n === 1 && isLoan(first.n)) continue;
         if (!best.alias && best.row.lec && n > 1 && toks.slice(i, i + n).some((t) => isLoan(t.n))) continue;
         if (!best.alias && (COMMON.has(toks[i].n) || COMMON.has(lastTok.n))) continue;      // an ordinary Arabic word never opens or closes a phrase

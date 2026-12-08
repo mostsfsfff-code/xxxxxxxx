@@ -379,6 +379,52 @@ Cardiac output
 Stroke volume
 Heart rate
 Glomerular filtration rate
+
+heart | هارت ; هرت
+left | ليفت
+blood | بلود
+lung | لانج ; لنج
+lungs | لانجس ; لنجز
+two lungs | تو لانجس ; تو لانج
+position | بوزيشن
+cavity | كافيتي
+outer | اوتر
+inner | اينر ; إينر
+layer | لاير ; لير
+wall | وول
+side wall | سايد وول
+base | بيز
+apex | ابكس ; ايبكس
+border | بوردر
+surface | سيرفس
+chamber | شامبر ; تشيمبر
+valve | فالف
+fluid | فلويد
+overload | اوفر لود ; أوفر لود
+pumping | بمبينج ; بامبينج
+reservoir | ريزرفوار ; ريزيرفوار
+upper | ابر
+lower | لوار
+oxygenated | اوكسجينيتد ; أوكسيجينيتد
+deoxygenated | ديوكسجينيتد ; ديأوكسجينيتد
+vessels | فيسلز
+cells | سيلز
+tissue | تيشو
+organ | اورجان
+muscle | ماسل
+kidney | كيدني
+liver | ليفر
+nerve | نيرف
+gland | جلاند
+level | ليفل
+increase | انكريز
+decrease | ديكريز
+effect | افكت
+function | فانكشن
+structure | ستركتشر
+station | استيشن
+sphincter | سفنكتر ; اسفنكتر
+right | رايت
 `;
 
 const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();

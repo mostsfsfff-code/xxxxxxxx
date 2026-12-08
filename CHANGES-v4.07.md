@@ -1,3 +1,15 @@
+# v4.10 · the fourth real run (a cardiovascular lecture) — everyday English in Arabic letters, and more classroom talk
+
+| Seen in the transcript | Root cause | Fix |
+|---|---|---|
+| «الهارت», «ليفت atrium», «تو لانجس», «أوفر لود», «كافيتي», «اوتر وأينر», «البوزيشن» (and the same word as «heart» in Latin letters a few lines away) | the local corrector never touches short everyday English words on purpose: their sound keys collide with ordinary Arabic, and the lecture's own vocabulary only counts words of ≥ 5 letters that are not «easy» | `audiodict.js`: ~45 everyday lecture words are confirmed ON SIGHT by their usual Arabic spelling, in the **lower case** of the lecture (heart, left, lungs, two lungs, position, cavity, outer, inner, layer, valve, overload, pumping, reservoir …) |
+| «النص اليمين جاي له **بلد** deoxygenated», «دخل **بلد** في الـ pulmonary artery» (the lecturer's «blood»), «**رايت** atrium» | «بلد» (a country) and «رايت» (I saw) are real Arabic words | `audiophon.js` `HOMOGRAPH`: «بلد», «رايت», «تو» become English only next to an English word (up to two short Arabic words between); «في بلد زي مصر» stays a country |
+| «وأنتم» → «Anatomy» (the v4.08 guard missed a glued «و») | the ordinary-word list and the 60 % length rule looked at the whole token, not the stem | both now look at the stem (the token without a glued و/ف/ب/ل/ك/ال) |
+| 190 words of classroom talk («شباب أنا مش عايز صوت», «اللي أشوفه بيتكلم هطلعه», «شيلي الشنطة من قدامك», «ممكن تبطلوا كلام», «يا تسمع يا تطلع», «مشاكل نفسية؟ جيناتكم؟», «الناس اللي واقفة عند الباب») | the cue list did not know them | `audiooffTopic.js`: new cues; fillers («دكتور», «بعد إذنكم», «براحتك») go only when they touch a removed clause; a plain clause inside a quarrel goes only if it is very short or talks TO a person; «جسم» counts as lecture. On the real sentences of the four lectures: **0 teaching sentences touched**, the pure-teaching text of all four comes back byte for byte, and 63 % (anatomy), 29 % (calcium), 66 % (thyroid), 80 % (cardiology) of the talk's words are removed |
+| the repair pass (text) keeps returning few spans | an Arabic word that is English in context was always «skipped» | its instruction now says: an ordinary Arabic word inside an English phrase counts as English («بلد deoxygenated» = «blood deoxygenated») |
+
+Not fixable from the text: «الـ aqua» for «vena cava», «اللي لسه بيتهالها», «الأورطة ده … موزع branches» are mishearings; the transcript ends inside a word («الـ righ»: the audio ends there, and the app says so).
+
 # v4.09 · classroom talk is taken out of the transcript (and what the third real run showed)
 
 Asked for: «لماذا أكتب في التفريغ عركة الدكتور مع أحد الطلبة؟ الكلام اللي ملوش لازمة يتفلتر بسرعة جدًا».  `src/lib/audiooffTopic.js`, wired after every other step in `audio.js`; ON by default, `localStorage "clinix:audio:offtopic" = "0"` turns it off (the legacy test seam keeps it off for the older tests).

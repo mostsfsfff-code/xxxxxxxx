@@ -36,16 +36,23 @@ const STRONG = [
   /(?:ارفع|ارفعي|ارفعوا)(?: \S+)? (?:ايدك|ايديك|ايدكم|ايدي)/,
   /ركزوا ونبي|ركزوا والنبي|يا بنات(?: يا بنات)? ركزوا|(?:اللي|الي) لابس(?:ه)?(?: \S+){0,3}(?: ورا| قدام|$)|لابس(?:ه)? (?:احمر|اسود|ابيض|ازرق|اخضر|اصفر|pink|ايشارب|شيست)|ايشارب|نزلت رقبتك/,
   /(?:الواد|البنت|الولد|الاستاذ|الدكتور|الدكتوره) (?:اللي|الي) (?:قاعد|قاعده|واقف|واقفه|جنبك|جنبه)(?: \S+){0,3}(?: ورا| قدام|$)|(?:اللي|الي) (?:طلع|طلعت) لك لسانه|(?:اللي|الي) (?:قاعد|قاعده|واقف|واقفه) ورا|الضديات اللي بينكم|بيشتري الادب/,
+  /(?:ما|مش) (?:عايز|عاوز|عايزه|عايزين) (?:صوت|كلام|حد يتكلم)|لو سمحتوا الكلام اللي قاله خلص/,
+  /(?:^| )(?:هطلعه|هطلعك|هطلعكم|هطلعهم)(?: |$)|(?:اللي|الي) (?:اشوفه|هلمحه|الحظه|الاقيه|الاقيهم) (?:بيتكلم|بتتكلم|بيرغي)|(?:ما|مش) (?:المحش|الحظش|شفتش) حد/,
+  /(?:شيل|شيلي|شيلوا|نزل|نزلي|نزلوا)(?:ها|ه|هم)?(?: \S+){0,2} (?:الشنطه|الموبايل|التليفون|الشنط)|(?:^| )(?:نزليها|نزلوها|نزلها)(?: |$)|الشنطه من قدامك/,
+  /تبطلوا كلام|تبطل كلام|تبطلي كلام|يا تسمع يا تطلع|(?:ايه|اي) (?:اللي بيتكلم|مشكلته|مشكلتكم)|تتكلم في ايه/,
+  /(?:اللي|الي|الناس اللي) (?:واقف|واقفه|واقفين|واقفة) (?:عند|قدام) الباب|(?:اللي|الي) داخلين|لابسين الوان/,
+  /(?:انتم|انتوا) (?:متاخرين|متأخرين)|متاخرين اصلا|عشان احنا متاخرين/,
+  /مشاكل نفسيه|في جيناتكم|ظاهره عجيبه|عايزين تقعدوا في المدرج|مش مهتمين بالمحاضره|مش مهتم بالدكتور|يقرف زمايله|ما يرفناش|مقفولين علي نفسكم|عمالين نتكلموا/,
   /(?:اما|لما|لحد ما) المحاضره تخلص|استنوا (?:اما|لما) المحاضره|(?:اللي|الي) مش (?:هيعرف|عايز|عاوز|هيقدر) (?:يقعد|يحضر|يسكت|يسمع)/,
 ];
 /* administration: the platform, the college, exam dates, times and the number of questions.  A sentence is administrative with TWO different cues. */
 const ADMIN = [/(?:^| )(?:المنصه|منصه)(?: |$)/, /(?:^| )(?:الامتحان|امتحان|الميد تيرم|ميد تيرم|الفاينال|الامتحانين)(?: |$)/, /(?:الجدول|بتاع الكليه|(?:^| )الكليه(?: |$)|الاعدادات|الباقه|مشكلتي|شغلتي|مشاكل التقنيه)/, /(?:يوم (?:الجمعه|الاحد|السبت|الاثنين|الثلاثاء|الاربعاء|الخميس)|(?:^| )بكره(?: |$)|امبارح|الاسبوع الجاي)/, /(?:الساعه \d|من \d+ (?:ل|لي|الي) \d+|(?:^| )\d+ (?:ل|لي) \d+(?: |$))/, /\d+ (?:سؤال|اسئله)|(?:^| )(?:اسئله|الاسئله)(?: |$)|درجات|درجتك|الدرجات/];
 const WEAK = [/(?:^| )ورا(?: |$)/, /لابس/, /ساكتين|(?:^| )ساكت(?: |$)/, /(?:^| )(?:تخشوا|خشوا|خش)(?: |$)/, /(?:^| )(?:اسمكم|اسمك)(?: |$)/, /(?:تتكلموا|بتتكلموا|بتتكلم|متكلمش|اتكلمش|كلام تاني)/, /يا (?:بنات|ولاد|شباب|دكاتره|دكاتر|دكتور|دكتوره|جماعه)/, /(?:^| )(?:بره|برا)(?: |$)/, /(?:^| )استنوا(?: |$)/];
-const FILLER = /^(?:ماشي|خلاص|تمام|كويس|طيب|اه|ايوه|ايوا|لا|يلا|حاضر|بس|اتفضل|اتفضلي|اتفضلوا|اهو|ايه|ليه|معلش|يلا بقي|يلا بقى|بقي|ايوه انت|ايوه هو|انت|هو دا|هو ده|يا دكاتره|يا دكتور|يا دكتوره|يا بنات|يا ولاد|يا شباب|يا جماعه|اتفضلوا يا دكاتره|يا دكتور استنوا)$/;
+const FILLER = /^(?:دكتور|دكتوره|شباب|بعد اذنكم|بعد اذنك|بعد اذنكم يا شباب|لو سمحت|لو سمحتوا|ها|حد قال حاجه|براحتك|ضايق|لا مش ضايق|ضايق لا مش ضايق|يلا سريعا|ايوه انتي|ايوه انت|ماشي يا دكتور|يا كوم|ايوه انتي|اه ماشي يا دكتور|ماشي|خلاص|تمام|كويس|طيب|اه|ايوه|ايوا|لا|يلا|حاضر|بس|اتفضل|اتفضلي|اتفضلوا|اهو|ايه|ليه|معلش|يلا بقي|يلا بقى|بقي|ايوه انت|ايوه هو|انت|هو دا|هو ده|يا دكاتره|يا دكتور|يا دكتوره|يا بنات|يا ولاد|يا شباب|يا جماعه|اتفضلوا يا دكاتره|يا دكتور استنوا)$/;
 /* what carries the lecture: a medical or nursing noun in Arabic, matched as a WORD (after the attached و/ف/ب/ل/ك and ال are taken off): «دم» is blood, not a piece of «قدامك» */
 const TEACH_EXACT = new Set("دم دوا الم ضغط نبض جلد حمل قلب كلي كبد ورم عضم عظم عصب بول مرض حمض ماده سكر ملح مخ رئه عين اذن جرح سن لبن زيت".split(" "));
-const TEACH_START = ["مريض", "حالات", "حاله", "علاج", "جرعه", "حقنه", "عضل", "معده", "امعاء", "جهاز", "غده", "غدد", "هرمون", "خليه", "خلايا", "اعراض", "تحليل", "عمليه", "جراحه", "فيتامين", "كالسيوم", "فوسفور", "فوسفات", "شريان", "وريد", "طفل", "رضاعه", "تشنج", "التهاب", "مناعه", "هضم", "تنفس", "كلوي", "قلوي", "بروتين", "اكسجين", "انسولين", "دوره", "مستوي", "نسبه", "تركيز", "اشعه", "اعصاب", "عضلات", "مفاصل", "جلديه", "عدوي", "ميكروب", "بكتيريا", "فيروس", "اسعاف", "ممرض", "تمريض", "عمليات"];
-const TEACHING = { test(t) { for (const w of t.split(" ")) { const k = w.replace(/^(?:و|ف)?(?:ب|ل|ك)?(?:ال)?/, "") || w; if (TEACH_EXACT.has(k) || (k.length >= 4 && TEACH_START.some((p) => k.startsWith(p)))) return true; } return false; } };
+const TEACH_START = ["جسم", "مريض", "حالات", "حاله", "علاج", "جرعه", "حقنه", "عضل", "معده", "امعاء", "جهاز", "غده", "غدد", "هرمون", "خليه", "خلايا", "اعراض", "تحليل", "عمليه", "جراحه", "فيتامين", "كالسيوم", "فوسفور", "فوسفات", "شريان", "وريد", "طفل", "رضاعه", "تشنج", "التهاب", "مناعه", "هضم", "تنفس", "كلوي", "قلوي", "بروتين", "اكسجين", "انسولين", "دوره", "مستوي", "نسبه", "تركيز", "اشعه", "اعصاب", "عضلات", "مفاصل", "جلديه", "عدوي", "ميكروب", "بكتيريا", "فيروس", "اسعاف", "ممرض", "تمريض", "عمليات"];
+const TEACHING = { test(t) { for (const w of t.split(" ")) { const k = w.replace(/^(?:و|ف)?(?:ب|ل|ك)?(?:ال)?/, "") || w; if (TEACH_EXACT.has(k) || (k.length >= 3 && TEACH_START.some((p) => k.startsWith(p)))) return true; } return false; } };
 const SOFT = /(?:^| )(?:والله|يلا|ماشي|خلاص|معلش|يا (?:حبيبي|واد|عم|سيدي|باشا|دكتور|دكتوره|بنات|ولاد|شباب|جماعه))(?: |$)/;
 const COLOUR = new Set(["pink", "red", "blue", "black", "white", "green", "yellow", "orange"]);
 
@@ -74,7 +81,7 @@ export function classify(body, lex) {
   const filler = !carries && n > 0 && n <= OFFTOPIC.fillerMaxWords && (FILLER.test(t) || WEAK.some((r) => r.test(t)));
   /* inside an exchange a clause goes only if it looks like talk TO a person: very short, a filler, a vocative or an oath — a sentence that merely has no English in it may be the lecture */
   const soft = filler || n <= 2 || SOFT.test(t) || WEAK.some((r) => r.test(t));
-  return { t, n, carries, teaching, admin, adminWeak, seed: strong || weak || admin, filler, quiet: !carries && n <= OFFTOPIC.zoneMaxWords && soft };
+  return { t, n, carries, teaching, admin, adminWeak, soft, seed: strong || weak || admin, filler, quiet: !carries && n <= OFFTOPIC.zoneMaxWords && soft };
 }
 
 /* → { text, removed: [{ text, words }], words, skipped? } ; never throws, never changes a text it is not sure about */
@@ -94,7 +101,7 @@ export function filterOffTopic(text, { terms = [] } = {}) {
     if (b > a) {
       const lo = Math.max(0, seeds[a] - OFFTOPIC.zonePad), hi = Math.min(cl.length - 1, seeds[b] + OFFTOPIC.zonePad);
       for (let j = lo; j <= hi; j++) if ((cl[j].quiet || cl[j].filler) && !(j < seeds[a] && !/^يا /.test(cl[j].t))) cut.add(j);      // the clauses before the first seed belong to the teaching sentence before it (except a vocative)
-      if (b - a >= 2) for (let j = seeds[a]; j <= seeds[b]; j++) if (!cl[j].carries && cl[j].n <= 8) cut.add(j);
+      if (b - a >= 2) for (let j = seeds[a]; j <= seeds[b]; j++) if (!cl[j].carries && (cl[j].soft || cl[j].n <= 5)) cut.add(j);
       if (b > a && seeds.slice(a, b + 1).filter((i) => cl[i].admin).length >= 2) {
         let L = seeds[a], R = seeds[b];
         while (L > 0 && cl[L - 1].adminWeak) L--;                                                                          // the sentences around it that still speak of the exam / the platform / the dates
@@ -103,6 +110,11 @@ export function filterOffTopic(text, { terms = [] } = {}) {
       }      // an administrative stretch: the plain sentences between two administrative ones are administrative too      // a quarrel (≥ 3 seeds close together): between its first and last seed, any short clause that carries nothing of the lecture
     }
     a = b + 1;
+  }
+  for (const j of [...cut]) {                                    // a filler stays unless it touches a removed clause that is not itself a filler: «تمام» that closes a teaching sentence is part of it
+    if (cl[j].seed || !cl[j].filler) continue;
+    const real = (k) => cut.has(k) && !(cl[k] && cl[k].filler && !cl[k].seed);
+    if (!real(j - 1) && !real(j + 1)) cut.delete(j);
   }
   if (!cut.size) return { text: src, removed: [], words: 0 };
   let words = 0; for (const j of cut) words += cl[j].body.match(/\S+/g)?.length || 0;

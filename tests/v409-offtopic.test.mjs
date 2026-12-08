@@ -13,13 +13,14 @@ import * as R from "../src/lib/router.js";
 const load = (n) => JSON.parse(fs.readFileSync(new URL(`./fixtures/${n}.json`, import.meta.url), "utf8"));
 const nz = (s) => s.replace(/[.،؟?!]/g, " ").replace(/\s+/g, " ").trim();
 const words = (s) => (s.match(/\S+/g) || []).length;
-const GI = load("v409-lecture-gi"), CA = load("v409-lecture-calcium"), TH = load("v409-lecture-thyroid");
+const GI = load("v409-lecture-gi"), CA = load("v409-lecture-calcium"), TH = load("v409-lecture-thyroid"), CV = load("v409-lecture-cardio");
 
 /* where the talk stood in the real lectures: interleaved with teaching (GI, calcium), a block at the start, the middle and the end (thyroid) */
 const interleave = (c) => { const parts = []; c.teaching.forEach((t, i) => { parts.push(t); if (i % 3 === 1 && c.management[Math.floor(i / 3)]) parts.push(c.management[Math.floor(i / 3)]); }); return parts; };
 const thyroid = () => [TH.management[0], TH.management[1], TH.management[2], TH.management[3], ...TH.teaching.slice(0, 12), TH.management[4], ...TH.teaching.slice(12), TH.management[5], TH.management[6]];
 
-for (const [name, corpus, build, minShare] of [["anatomy", GI, () => interleave(GI), 0.5], ["calcium", CA, () => interleave(CA), 0.2], ["thyroid", TH, thyroid, 0.55]]) {
+const cardio = () => [CV.management[0], CV.teaching[0], CV.management[1], ...CV.teaching.slice(1, 4), CV.management[2], CV.management[3], ...CV.teaching.slice(4, 10), CV.management[4], ...CV.teaching.slice(10, 15), CV.management[5], CV.management[6], CV.management[7], ...CV.teaching.slice(15, 20), CV.management[8], ...CV.teaching.slice(20, 22), CV.management[9], CV.management[10], ...CV.teaching.slice(22)];
+for (const [name, corpus, build, minShare] of [["anatomy", GI, () => interleave(GI), 0.5], ["calcium", CA, () => interleave(CA), 0.2], ["thyroid", TH, thyroid, 0.55], ["cardiology", CV, cardio, 0.6]]) {
   test(`${name}: most of the classroom talk goes, not one teaching sentence is touched`, () => {
     const parts = build(), r = O.filterOffTopic(parts.join(" "), { terms: [] }), left = nz(r.text);
     assert.deepEqual(corpus.teaching.filter((t) => !left.includes(nz(t))), [], "a teaching sentence was damaged");
@@ -30,8 +31,8 @@ for (const [name, corpus, build, minShare] of [["anatomy", GI, () => interleave(
   });
 }
 
-test("a lecture with NO classroom talk comes back byte for byte (all the teaching lines of the three lectures together)", () => {
-  const text = [...GI.teaching, ...CA.teaching, ...TH.teaching].join(" ");
+test("a lecture with NO classroom talk comes back byte for byte (all the teaching lines of the four lectures together)", () => {
+  const text = [...GI.teaching, ...CA.teaching, ...TH.teaching, ...CV.teaching].join(" ");
   const r = O.filterOffTopic(text, { terms: [] });
   assert.equal(r.text, text);
   assert.deepEqual(r.removed, []);

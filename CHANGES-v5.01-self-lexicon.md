@@ -29,3 +29,9 @@ No health-quality advisory on lessons; a reference list card needs two of its it
 The existing proofreader request (all lesson sources) now also checks the science and writes a visible note beside the wrong line; no new request, same 4.5 s cap, more tokens. One short study rule replaces audio-note rule 4. NOT measured on the real model.
 Coverage limits: proofreader skipped when off, busy, small key under pressure or over 4.5 s; first ~13,500 characters only.
 Release gate: run lectures from several subjects with planted errors; count caught / missed / false notes and timeouts.
+
+## v5.08
+`lecturegaps.js`: for transcribed lectures, sentences naming two or more English terms absent from the sheet are quoted under it (local, no request). Reference list card: needs two items, or subject and property in one sentence (the v5.06 rule still let «liver» + «anatomical» through). NOT seen on a real run.
+
+## v5.09
+Invented analogies removed: the study prompts no longer ask for them (lessons and questions) and the analogy box is not shown. Comparisons the lecturer said stay part of the source. A model can still write one against the instruction inside a sentence. Memory aids are unchanged.

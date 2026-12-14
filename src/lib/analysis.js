@@ -47,6 +47,7 @@ import { auditCitations, annotateCitations } from "./citation-audit.js";
 import { getContractResult, putContractResult, contractKey } from "./contract-cache.js";
 import { selectAnchors, formatAnchors, formatAnchorReferences } from "./clinical-anchors.js";
 import { auditReasoningTraps, formatReasoningTraps } from "./reasoning-traps.js";
+import { missedFromLecture } from "./lecturegaps.js";
 import { sourceParts, audioAnalysisNote, sourceNote, itemsFromSaved } from "./docs.js";
 import { createFileCache, looksLikeFileError } from "./gfiles.js";
 import { stageOf, summarize } from "./latency.js";
@@ -309,6 +310,10 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
         ? `## 🧭 ${has(chips, "en") ? "General healthcare quality checks" : "فحوص جودة الإجابة الصحية العامة"}\n${formatClinicalQualityAudit(qualityAudit, has(chips, "en") ? "en" : "ar")}`
         : "";
       if (qualitySection && !safetyAudit.conflicts.length && !calculationSynthesisBlocked) ex = `${ex}\n\n${qualitySection}`;
+      /* v5.08 · a transcribed lecture: show, in its own words, what the sheet left out */
+      const heard = L ? ((doc && doc.items) || []).filter((it) => it.audio).map((it) => it.text).join("\n") : "";
+      const lost = heard ? missedFromLecture(heard, `${ex}\n${cleanTricks}`) : [];
+      if (lost.length) ex = `${ex}\n\n## 📎 ${has(chips, "en") ? "Said in the lecture, missing above" : "اتقال في المحاضرة ومش موجود فوق"}\n${lost.map((g) => `- ${g}`).join("\n")}`;
       /* v3.68 · reasoning-pattern advisories (confounded negative used to exclude, artifact asserted as fact, single-cause forcing, unsupported cut-off, invented counterfactual) */
       try {
         const srcAll = mergeOriginalSourceText(ocrText, sample());

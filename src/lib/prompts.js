@@ -254,7 +254,7 @@ ${H.decode}
 - One bullet per stem sentence with a number, rule, negation or the question: **English chunk** — meaning.
 - One bullet for the decisive keyword (**FIRST**, **BEST**, **EXCEPT**, **NEXT**, **priority**, **further teaching** …) and what it changes.
 ${H.basics}
-- For each concept the question needs (1 to 4 concepts): **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero with an everyday analogy; then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts to memorize (signs and symptoms, causes, normal ranges, clinical actions) — each fact on its own line, English first; then ONE "clinical pearl" line: the number, threshold or red flag the exam loves.
+- For each concept the question needs (1 to 4 concepts): **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero (no analogy or simile of your own); then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts to memorize (signs and symptoms, causes, normal ranges, clinical actions) — each fact on its own line, English first; then ONE "clinical pearl" line: the number, threshold or red flag the exam loves.
 
 Length: aim for about ${words} words — as deep as the quality bar requires, never padded.
 ${calculationHandoff ? CALCULATION_AUTHORITY_RULE : ""}
@@ -380,7 +380,7 @@ ${H.decode}
 - One bullet per stem sentence with a number, rule, negation or the question: **English chunk** — meaning.
 - One bullet for the decisive keyword (**FIRST**, **BEST**, **EXCEPT**, **NEXT**, **priority**, **further teaching** …) and what it changes.
 ${H.basics}
-- For each concept the question needs (1 to 4 concepts): **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero with an everyday analogy; then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts to memorize (signs and symptoms, causes, normal ranges, clinical actions) — each fact on its own line, English first; then ONE "clinical pearl" line: the number, threshold or red flag the exam loves.
+- For each concept the question needs (1 to 4 concepts): **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero (no analogy or simile of your own); then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts to memorize (signs and symptoms, causes, normal ranges, clinical actions) — each fact on its own line, English first; then ONE "clinical pearl" line: the number, threshold or red flag the exam loves.
 ${H.steps}
 1. 2 to 5 numbered steps that apply the reasoning framework that fits this item type and show HOW to think, not only what to pick.
 ${H.options}
@@ -479,7 +479,7 @@ SECTIONS — exactly these headings, in this order:
 ${H.big}
 - 2 to 4 bullets: what the material is about and why it matters for the exam; key English terms in **bold**.
 ${H.basics}
-- Go through the material in ITS OWN ORDER, topic by topic. For each topic: **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero with an everyday analogy; then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts (signs and symptoms, causes, normal ranges, drugs, clinical actions) — each fact on its own line, English first.
+- Go through the material in ITS OWN ORDER, topic by topic. For each topic: **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero (no analogy or simile of your own); then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts (signs and symptoms, causes, normal ranges, drugs, clinical actions) — each fact on its own line, English first.
 - If the material has tables, lists or numbers, keep every number exactly and explain what it means in practice.
 ${H.english}
 - 6 to 12 bullets: an important English phrase or sentence pattern that the material uses — **the phrase** — its meaning, and when the exam uses it.
@@ -555,7 +555,7 @@ EXPLANATION — use exactly these headings, in this order:
 ${H.big}
 - 2 to 4 bullets: what the material is about and why it matters for the exam; key English terms in **bold**.
 ${H.basics}
-- Go through the material in ITS OWN ORDER, topic by topic. For each topic: **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero with an everyday analogy; then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts (signs and symptoms, causes, normal ranges, drugs, clinical actions) — each fact on its own line, English first.
+- Go through the material in ITS OWN ORDER, topic by topic. For each topic: **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero (no analogy or simile of your own); then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts (signs and symptoms, causes, normal ranges, drugs, clinical actions) — each fact on its own line, English first.
 - If the material has tables, lists or numbers, keep every number exactly and explain what it means in practice.
 ${H.english}
 - 6 to 12 bullets: an important English phrase or sentence pattern that the material uses — **the phrase** — its meaning, and when the exam uses it.
@@ -738,7 +738,7 @@ OUTPUT FORMAT — plain text, exactly two parts separated by marker lines, nothi
 
 ${LAYOUT}
 
-===BASICS=== — go through your topics in THEIR OWN ORDER, topic by topic. For each topic: **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero with an everyday analogy; then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts (signs and symptoms, causes, normal ranges, drugs, clinical actions) — each fact on its own line, English first. If the material has tables, lists or numbers in your topics, keep every number exactly and explain what it means in practice.
+===BASICS=== — go through your topics in THEIR OWN ORDER, topic by topic. For each topic: **Term** — a simple English definition (A2 words); then 1 to 3 lines that explain it from zero (no analogy or simile of your own); then WHY it happens inside the body (2 to 3 simple cause → effect lines); then the key facts (signs and symptoms, causes, normal ranges, drugs, clinical actions) — each fact on its own line, English first. If the material has tables, lists or numbers in your topics, keep every number exactly and explain what it means in practice.
 ===MUST=== — a high-yield cheat sheet of YOUR topics, not a second explanation: only the most testable facts (the whole lesson keeps about 10 to 15), a "- " bullet each, one terse line (**English term** — the key fact in a few words).
 
 Length: aim for about ${words} words in ===BASICS=== and about ${mustWords} words in ===MUST=== — as deep as the quality bar requires, never padded. Skip nothing important, but never pad.
@@ -875,7 +875,7 @@ const ONE_CALL_DEPTH = {
     label: "EASY (one fact or one rule)",
     ask: "one bullet that begins directly with its content (no label in front): the item type in English, then its Arabic gloss, and the subject area.",
     decode: "only the sentences that matter (at most 3 bullets) and one bullet for the decisive keyword.",
-    basics: "ONE concept only: **Term** — a simple Arabic definition, then ONE cause → effect line in Arabic. No analogy unless the idea cannot be understood without one.",
+    basics: "ONE concept only: **Term** — a simple Arabic definition, then ONE cause → effect line in Arabic. No analogy.",
     steps: "at most 2 numbered steps, in Arabic.",
     options: "one bullet per option, ONE short line each.",
     vary: "leave it empty.",
@@ -885,7 +885,7 @@ const ONE_CALL_DEPTH = {
     label: "MEDIUM (apply a concept or a priority)",
     ask: "two bullets that begin directly with their content (no label in front): the item type in English with its Arabic gloss and what the examiner wants, then the subject area.",
     decode: "the sentences that hold a number, a rule, a negation or the question itself (at most 6 bullets) and the decisive keyword.",
-    basics: "1 or 2 concepts: **Term** — a simple Arabic definition, 2 cause → effect lines in Arabic, and (only when it helps) one line that starts with «تشبيه:» holding an everyday Arabic analogy.",
+    basics: "1 or 2 concepts: **Term** — a simple Arabic definition, 2 cause → effect lines in Arabic. No analogy of your own.",
     steps: "3 or 4 numbered steps, in Arabic.",
     options: "one bullet per option, one or two lines each.",
     vary: "1 or 2 bullets in Arabic, only when the item has real options; otherwise empty.",
@@ -895,7 +895,7 @@ const ONE_CALL_DEPTH = {
     label: "HARD (calculation, select-all, lab interpretation or several traps)",
     ask: "two bullets that begin directly with their content (no label in front): the item type in English with its Arabic gloss and what the examiner wants, then the subject area it tests.",
     decode: "one bullet per stem sentence that holds a number, rule, negation or the question itself, then one bullet for the decisive keyword and what it changes.",
-    basics: "for each concept the question needs (1 to 4): **Term** — a simple Arabic definition that explains it from zero, 2 to 3 cause → effect lines in Arabic, and one line that starts with «تشبيه:» holding an everyday Arabic analogy.",
+    basics: "for each concept the question needs (1 to 4): **Term** — a simple Arabic definition that explains it from zero, 2 to 3 cause → effect lines in Arabic. No analogy of your own.",
     steps: "2 to 5 numbered steps in Arabic that show HOW to think for this item type (for a calculation: every step with its numbers).",
     options: "one bullet per option, up to three lines each: what it means, why it is right or wrong, and for a wrong one when it would be right.",
     vary: "2 or 3 bullets in Arabic, only when the item has real options; otherwise empty.",

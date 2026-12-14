@@ -171,7 +171,7 @@ test("4a · the prompt: the explanation is Arabic, English stays for terms; ever
   const s = buildOneCallPrompt({ profile: null, history: [], extra: "", chips: [], tier: "hard", words: 800 }).system;
   assert.match(s, /THE EXPLANATION IS IN ARABIC/); assert.match(s, /G6PD, Methemoglobinemia, Co-oximetry/); assert.match(s, /never spelled in Arabic letters and never translated/);
   assert.match(s, /No English line is left without its Arabic meaning/); assert.match(s, /"1\. text", "2\. text"/);
-  assert.match(s, /basics: [^\n]*simple Arabic definition[^\n]*«تشبيه:»/); assert.match(s, /steps: [^\n]*in Arabic/); assert.match(s, /tricks: [^\n]*the Arabic explanation/);
+  assert.match(s, /basics: [^\n]*simple Arabic definition[^\n]*No analogy/); assert.doesNotMatch(s, /تشبيه:|everyday analogy/);   // v5.09: the app no longer invents comparisons assert.match(s, /steps: [^\n]*in Arabic/); assert.match(s, /tricks: [^\n]*the Arabic explanation/);
   assert.match(s, /why_ar: the same reason in clear Arabic/);
   assert.ok(OC.FIELDS.indexOf("why_ar") === 2 && OC.FIELDS[0] === "answer_letter" && OC.FIELDS[1] === "short_rationale", "the Arabic reason is the third field, right after the first two");
 });

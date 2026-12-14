@@ -61,7 +61,7 @@ export function lessonView(trust, { memoShown = false } = {}) {
   return {
     quiet, banner, fixes, warnings, notes, conflicts,
     cards: (trust.cards || []).map((c) => ({ id: c.id, title: c.title, lines: c.lines, note: c.note, notCovered: c.notCovered || [], source: c.source, version: c.version, verified: c.label === "verified" })),
-    analogies: trust.analogies || [], memoAids: memoShown ? [] : (trust.memoAids || []),
+    analogies: [], /* v5.09: an invented comparison cannot be checked against anything, so none is shown */ memoAids: memoShown ? [] : (trust.memoAids || []),
     audit: trust.stats || null,                                           // developers only: the raw counters
   };
 }

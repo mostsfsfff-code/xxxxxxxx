@@ -305,7 +305,7 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
         ex = `${ex}\n\n## ⚠️ ${has(chips, "en") ? "Clinical safety review" : "مراجعة السلامة السريرية"}\n${safetySection}`;
       }
       const examItemFinal = EXAM_LEAN && !L && isExamItem(`${ocrText}\n${sample()}\n${briefRaw}`);
-      const qualitySection = qualityAudit.advisories.length && !examItemFinal
+      const qualitySection = qualityAudit.advisories.length && !examItemFinal && !L      // a lecture is study material, not a plan for a patient
         ? `## 🧭 ${has(chips, "en") ? "General healthcare quality checks" : "فحوص جودة الإجابة الصحية العامة"}\n${formatClinicalQualityAudit(qualityAudit, has(chips, "en") ? "en" : "ar")}`
         : "";
       if (qualitySection && !safetyAudit.conflicts.length && !calculationSynthesisBlocked) ex = `${ex}\n\n${qualitySection}`;

@@ -163,6 +163,9 @@ export function referenceCards(sourceText, { profile, now = Date.now(), max = 4 
     if (!topicHit) continue;
     if (f.kind === "list") {
       const items = (f.data.items || []).map((it) => ({ name: it.en, ar: it.ar, inSource: [it.en, ...(it.aliases || []), it.ar].some((a) => a && (idx.uni.has(norm(a)) || ns.includes(norm(a)))) }));
+      /* one shared word («liver», «body») is not this topic: two of its items, or two words of its title, must be in the material */
+      const titleHits = String(f.topic).split(/\s+/).filter((w) => !/^(body|right|left)$/i.test(w) && norm(w).length >= 4 && idx.uni.has(norm(w))).length;
+      if (items.filter((i) => i.inSource).length < 2 && titleHits < 2) continue;
       cards.push({ id: f.id, title: f.topic, lines: items.map((i) => i.name + (i.ar ? ` · ${i.ar}` : "")), note: f.data.note || "", notCovered: items.filter((i) => !i.inSource).map((i) => i.name), status: factStatus(f, now), label: statusToLabel(factStatus(f, now)), source: f.source.url, version: f.version });
     } else {
       cards.push({ id: f.id, title: f.topic, lines: [f.data.a, f.data.b], note: "", notCovered: [], status: factStatus(f, now), label: statusToLabel(factStatus(f, now)), source: f.source.url, version: f.version });

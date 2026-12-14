@@ -21,3 +21,11 @@ The analysis note now covers video transcripts too (every item with `audio: true
 
 ## v5.05
 Audio/video analysis note: four rules for misheard names, complete definitions, lecturer vs own examples, official wording. No extra request; a few more tokens. NOT measured on the real model.
+
+## v5.06
+No health-quality advisory on lessons; a reference list card needs two of its items or two title words in the material; audio note rule 4 is now a scientific check (direction, term translation, generalisation, clinical action). Rule effect NOT measured on the real model.
+
+## v5.07
+The existing proofreader request (all lesson sources) now also checks the science and writes a visible note beside the wrong line; no new request, same 4.5 s cap, more tokens. One short study rule replaces audio-note rule 4. NOT measured on the real model.
+Coverage limits: proofreader skipped when off, busy, small key under pressure or over 4.5 s; first ~13,500 characters only.
+Release gate: run lectures from several subjects with planted errors; count caught / missed / false notes and timeouts.

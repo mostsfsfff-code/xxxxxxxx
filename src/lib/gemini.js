@@ -44,7 +44,7 @@ import { MODELS, ALLOWED_MODELS, assertModel, clampLevel, clampBudget, isLessonT
 import { HEDGING, MODEL_FAST, MODEL_PRO, GATEWAY_URL, GATEWAY_TOKEN, API_BASE_URL, NET, PAID, cap, SERVICE_TIER } from "./config.js";
 import { tierOf, taskClass, mediaOf, estimateTokens, tierStages, planLanes, hedgeDelayMs, nextReadyIn, readyLanes, begin as laneBegin, noteOk, noteBusy, noteDead, noteTooBig, noteSlow, clearDead as clearDeadLanes, clearCool as clearCoolLanes, coolFor, setBias, isDead, isCooling, noteDistress, isDistressStatus, pickable } from "./router.js";
 import { makeGuard, REWRITE_AT, allowRetry, PROOF_TASK } from "./guard.js";
-import { proofOn, allowProof, shouldProof, chunkForProof, parseProof, applyProof, PROOF_SYSTEM, PROOF_MS, smallKeyGate, proofBusy, proofStart, proofEnd, foldClaims, parseVerdicts, claimsGrounding } from "./proof.js";
+import { proofOn, allowProof, shouldProof, chunkForProof, parseProof, applyProof, MED_ADD, parseMed, annotateMed, PROOF_SYSTEM, PROOF_MS, smallKeyGate, proofBusy, proofStart, proofEnd, foldClaims, parseVerdicts, claimsGrounding } from "./proof.js";
 import { readSources } from "./sources.js";
 import {
   PROVIDERS, getExtKeys, getExtLanes, refreshLanes, markExtDead, getEngineMode, answerBudget, buildBody,
@@ -845,8 +845,8 @@ async function guardedTask(args, trace) {
     proofStart();
     let pr;
     try { pr = await proofread(out.text, args); } finally { proofEnd(); }
-    if (pr.applied.length) { out = { ...out, text: pr.text }; }
-    trace.guard = { ...(trace.guard || {}), proof: pr.applied.length, proofRan: pr.ran, claims: pr.verdicts ? pr.verdicts.length : 0 };
+    if (pr.applied.length || pr.noted) { out = { ...out, text: pr.text }; }
+    trace.guard = { ...(trace.guard || {}), proof: pr.applied.length, proofRan: pr.ran, med: pr.noted || 0, claims: pr.verdicts ? pr.verdicts.length : 0 };
     if (pr.verdicts && pr.verdicts.length) return { ...res, text: out.text, verdicts: pr.verdicts, claimList: pr.claimList, links: pr.links };
   }
   return { ...res, text: out.text };
@@ -876,15 +876,17 @@ async function proofread(text, args) {
     try {
       const grounded = claimsGrounding() && claimList.length > 0;
       const results = await Promise.all(chunks.map((c, i) => {
-        const sys = i === 0 ? system : PROOF_SYSTEM;
+        const med = /^lesson/.test(String(args.task || ""));
+        const sys = (i === 0 ? system : PROOF_SYSTEM) + (med ? MED_ADD : "");
         return runTaskInner({
           apiKey: args.apiKey, task: "words:proof", signal: ctl.signal, models, system: sys, noSearchSystem: sys, search: grounded && i === 0, parts: [{ text: c }],
-          spec: { levels: ["medium"], budget: 1024 }, maxOut: 700, hedgeMs: 3500, firstMs: 3500, idleMs: 3000,
+          spec: { levels: ["medium"], budget: 1024 }, maxOut: med ? 1200 : 700, hedgeMs: 3500, firstMs: 3500, idleMs: 3000,
         }, { task: "words:proof", t0: Date.now(), slept: 0, attempts: [], hedges: 0 })
-          .then((r) => ({ fixes: parseProof(r && r.text), verdicts: i === 0 ? parseVerdicts(r && r.text) : [], links: i === 0 && r && r.grounding ? readSources(r.grounding).links : [] })).catch(() => ({ fixes: [], verdicts: [], links: [] }));
+          .then((r) => ({ med: med ? parseMed(r && r.text) : [], fixes: parseProof(r && r.text), verdicts: i === 0 ? parseVerdicts(r && r.text) : [], links: i === 0 && r && r.grounding ? readSources(r.grounding).links : [] })).catch(() => ({ med: [], fixes: [], verdicts: [], links: [] }));
       }));
       const r = applyProof(text, results.flatMap((x) => x.fixes));
-      return { ...r, ran: true, verdicts: results.flatMap((x) => x.verdicts), claimList, links: results.flatMap((x) => x.links) };
+      const m = annotateMed(r.text, results.flatMap((x) => x.med));
+      return { ...r, text: m.text, noted: m.noted, ran: true, verdicts: results.flatMap((x) => x.verdicts), claimList, links: results.flatMap((x) => x.links) };
     } finally { clearTimeout(timer); if (args.signal) args.signal.removeEventListener("abort", stop); }
   } catch (e) { return none; }                         // a proofreader problem must never become the student's problem
 }

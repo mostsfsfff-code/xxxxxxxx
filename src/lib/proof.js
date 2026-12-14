@@ -84,6 +84,42 @@ export function chunkForProof(text) {
   return out.filter(shouldProof);
 }
 
+/* v5.07 · the same second reader also checks the SCIENCE of a lesson (every subject, every source). It never rewrites: it puts a visible note beside the line,
+   so a wrong «correction» can never silently replace what the lecture said. */
+export const MED_ADD = `
+
+SECOND JOB, separate from "fixes" (English and numbers included): check the medical and scientific content, even when the text faithfully repeats a lecturer or a source. Look for: a reversed direction (increase/decrease, absorption/excretion), a wrong translation of a term, a false "all/none" generalisation, a wrong dose, value or mechanism, and a clinical action that would be unsafe or ineffective. Add to the same JSON: "med":[{"at":"3 to 10 consecutive words copied EXACTLY from the wrong line","right":"the correct fact in one short Arabic sentence, English terms in English"}]. Only errors you are sure of by established science; a simplification is not an error. None → "med":[].`;
+
+export function parseMed(raw) {
+  const s = String(raw || "").replace(/```[a-z]*\n?|```/gi, "");
+  const a = s.indexOf("{"), b = s.lastIndexOf("}");
+  if (a < 0 || b <= a) return [];
+  try {
+    const j = JSON.parse(s.slice(a, b + 1));
+    return (Array.isArray(j.med) ? j.med : []).filter((m) => m && typeof m.at === "string" && typeof m.right === "string"
+      && m.at.trim().length >= 8 && m.right.trim().length >= 8 && m.right.length <= 240 && !/[\n|]/.test(m.right)).slice(0, 6);
+  } catch (e) { return []; }
+}
+
+/* the note goes at the END of the offending line: headings, lists, cards and tables keep their shape */
+export function annotateMed(text, notes) {
+  const src = String(text || "");
+  if (!notes || !notes.length || /^\s*[\[{]/.test(src)) return { text: src, noted: 0 };
+  const bare = (x) => String(x).replace(/[*=`#_]+/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const lines = src.split("\n");
+  let noted = 0;
+  for (const n of notes) {
+    const at = bare(n.at);
+    for (let i = 0; i < lines.length; i++) {
+      if (/^\s*#/.test(lines[i]) || lines[i].includes("⚠️") || !bare(lines[i]).includes(at)) continue;
+      const note = ` (⚠️ تنبيه علمي، راجعه: ${n.right.trim()})`;
+      lines[i] = /\|\s*$/.test(lines[i]) ? lines[i].replace(/\|\s*$/, `${note} |`) : lines[i] + note;
+      noted++;      // every place the same wrong line is repeated (explanation, checklist, cards) carries the note
+    }
+  }
+  return { text: lines.join("\n"), noted };
+}
+
 export function parseProof(raw) {
   const s = String(raw || "").replace(/```[a-z]*\n?|```/gi, "");
   const a = s.indexOf("{"), b = s.lastIndexOf("}");

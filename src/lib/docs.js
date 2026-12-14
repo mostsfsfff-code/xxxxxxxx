@@ -335,8 +335,7 @@ export function audioAnalysisNote(doc) {
 There may be no slides, so also:
 1. NAMES (scholars, theories, years): the transcript often mishears them. Write the correct name only if you are sure from the statement it belongs to, followed once by (كما سُمع: …). If not sure, keep it as heard and mark it (اسم غير مؤكد من التسجيل). Never invent a name or a year.
 2. DEFINITIONS: give every definition the lecturer dictates with ALL its parts, including parts written in Arabic letters or broken by interruptions. Check each one to its end before moving on.
-3. EXAMPLES: keep each of the lecturer's examples under the concept the lecturer gave it for. Label an example of your own «مثال توضيحي من عندي».
-4. OFFICIAL DEFINITIONS (e.g. WHO): if you are sure the official wording differs from what was said, keep the lecturer's wording and add one line: «النص الرسمي: …» naming the difference.` }];
+3. EXAMPLES: keep each of the lecturer's examples under the concept the lecturer gave it for. Label an example of your own «مثال توضيحي من عندي».` }];
 }
 
 export function sourceParts(doc, dataUrl) {

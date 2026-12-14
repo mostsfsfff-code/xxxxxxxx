@@ -84,10 +84,10 @@ test("the repair stage asks for a piece that holds NO function-word run (the clo
   assert.equal(U.arEnRunItems(PARA).length, 0 + U.arEnRunItems(PARA).length, "documenting: the detector alone is narrow");
   const asked = [];
   const ask = async (q) => { asked.push(q.kind); return { text: JSON.stringify({ spans: MODEL }) }; };
-  const r = await C.checkText({ text: PARA, ask, opts: { verify: false } });
+  const r = await C.checkText({ text: PARA, ask, opts: { verify: false, resolve: false } });
   assert.deepEqual(asked, ["repair"]);
   assert.ok(r.info.repairEdits >= 6);
-  const none = await C.checkText({ text: "كلام قصير", ask, opts: { verify: false } });
+  const none = await C.checkText({ text: "كلام قصير", ask, opts: { verify: false, resolve: false } });
   assert.equal(none.info.repairAsked, 0, "a text with almost no Arabic speech is not worth a request");
 });
 
@@ -161,7 +161,7 @@ test("the stage with the real run's shape: 40 spans, most of them without the ar
   const ens = ["deposition", "resorption", "homeostasis", "retention", "mobilization", "deficiency", "excitability", "calcification"];
   const text = words.map((w, i) => `وبعدين الـ ${w} بتاع الحالة رقم ${i} بيحصل`).join(" ") + " والمريض بيتعامل مع كلام عربي كتير جدا في المحاضرة دي كلها";
   const spans = words.map((w, i) => ({ ar: w, en: ens[i] }));
-  const r = await C.checkText({ text, ask: async () => ({ text: JSON.stringify({ spans }) }), opts: { verify: false } });
+  const r = await C.checkText({ text, ask: async () => ({ text: JSON.stringify({ spans }) }), opts: { verify: false, resolve: false } });
   assert.ok(r.info.repairEdits >= 6, JSON.stringify(r.info));
   assert.ok((r.info.rejected["not-in-text"] || 0) <= 1);
 });

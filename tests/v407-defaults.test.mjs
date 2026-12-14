@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as F from "../src/lib/audioflags.js";
 import * as A from "../src/lib/audio.js";
+import { answer as resolveAnswer, kindOf, promptOf } from "./helpers/resolve-fake.mjs";
 import * as P from "../src/lib/audioprompt.js";
 import * as C from "../src/lib/audiocheck.js";
 import * as D from "../src/lib/docs.js";
@@ -21,7 +22,8 @@ const reset = () => { window.localStorage.clear(); Q.__resetQuota(); R.__resetRo
 
 test("the production defaults: prompt v407 · check ON · stream ON · positional terms ON · second hearing «suspect»", () => {
   reset();
-  assert.equal(F.promptFlag(), "v407"); assert.equal(F.checkFlag(), true); assert.equal(F.streamFlag(), true); assert.equal(F.termsFlag(), true); assert.equal(F.englishFlag(), "suspect"); assert.equal(F.offTopicFlag(), true);
+  assert.equal(F.promptFlag(), "v407"); assert.equal(F.checkFlag(), true); assert.equal(F.streamFlag(), true); assert.equal(F.termsFlag(), true); assert.equal(F.englishFlag(), "suspect"); assert.equal(F.offTopicFlag(), true); assert.equal(F.verifyFlag(), false, "v5.0: the audio verification is off by default");
+  window.localStorage.setItem(F.FLAG_KEYS.verify, "1"); assert.equal(F.verifyFlag(), true); window.localStorage.setItem(F.FLAG_KEYS.verify, "0"); assert.equal(F.verifyFlag(), false); reset();
   assert.equal(P.promptMode(), "v407"); assert.equal(C.checkOn(), true); assert.equal(A.streamOn(), true); assert.equal(A.termsPosOn(), true); assert.equal(D.englishMode(), "suspect");
 });
 
@@ -85,11 +87,11 @@ function env({ n = 3, say = (i) => (i === 1 ? DOUBTFUL(i) : SAY(i)), packScript,
     lists: () => ({ fast: [L31, L35], pro: [] }), ger: async (x) => ({ text: x, n: 0, skipped: "test" }),
     run: run || (async (a) => { const i = idx.get(Buffer.from(a.parts[0].inlineData.data, "base64").length); events.push(`run-${i}`); runs.push({ i, system: a.system, parts: a.parts.map((p) => p.text), spec: a.spec }); await tick(2); return { text: say(i), model: a.models[0], finish: "STOP" }; }),
     askJson: async (a) => {
-      const kind = a.body.generationConfig.responseSchema.properties.verdicts ? "verify" : "repair";
+      const kind = kindOf(a);
       asks.push({ kind, model: a.model }); events.push(`ask-${kind}`);
       if (askJson) return askJson(kind, a);
-      return kind === "repair"
-        ? { text: JSON.stringify({ spans: [{ ar: "إز إنديوس ثرو ذا أكشن", en: "is induced through the action" }] }) }
+      return kind === "resolve"
+        ? { text: JSON.stringify(resolveAnswer(promptOf(a), { english: [{ ar: "إز إنديوس ثرو ذا أكشن", en: "is induced through the action" }] })) }
         : { text: JSON.stringify({ verdicts: (a.body.contents[0].parts[1].text.match(/^\d+(?=\.)/gm) || []).map((id) => ({ id: Number(id), decision: "replace", text: "Tetany", confidence: "high" })) }) };
     },
     english: async (a) => { seconds.push(a.model); events.push("english"); if (english) return english(a); const i = idx.get(Buffer.from(a.audio.inlineData.data, "base64").length); return { text: say(i) }; },      // a second hearing that agrees with the first
@@ -109,9 +111,10 @@ test("defaults, end to end: v407 instructions · pieces leave while packing · p
   const hint = (i) => e.runs.find((x) => x.i === i).parts.at(-1);
   assert.match(hint(0), /osteo|calciton|parathyroid/i); assert.match(hint(2), /aldosterone|angiotensin|renin|glomerular|nephron/i); assert.notEqual(hint(0), hint(2));
   // pointed check
-  assert.ok(e.asks.some((a) => a.kind === "repair" && a.model === L35)); assert.ok(e.asks.some((a) => a.kind === "verify" && a.model === L31));
-  assert.ok(r.edits.some((x) => x.why === "english-repaired")); assert.ok(r.edits.some((x) => x.why === "term-verified"));
-  assert.ok(r.text.includes("Tetany")); assert.ok(r.heard.includes("Tetanus"), "the first hearing is kept as heard");
+  assert.ok(e.asks.some((a) => a.kind === "resolve" && a.model === L35));
+  assert.ok(!e.asks.some((a) => a.kind === "verify"), "v5.0: the audio verification asked ≈ 25 questions in three real runs and changed one word: it is OFF by default");
+  assert.ok(r.edits.some((x) => x.why === "english-resolved"));
+  assert.ok(r.text.includes("Tetanus"), "without the audio verification a term is not re-asked: the draft stands"); assert.ok(r.heard.includes("Tetanus"), "the first hearing is kept as heard");
   // suspect second hearing: one doubtful piece out of three
   assert.equal(e.seconds.length, 1);
   assert.equal(r.english.done, 1);
@@ -135,7 +138,7 @@ test("defaults, fall-back 3: the check's model fails, or answers rubbish → the
   for (const askJson of [() => { throw Object.assign(new Error("boom"), { status: 500 }); }, () => ({ text: "<<<not json>>>" })]) {
     const e = env({ askJson }), r = await e.go();
     assert.ok(r.text.includes("Tetanus") && r.text.includes("إز إنديوس ثرو ذا أكشن"));
-    assert.ok(!r.edits.some((x) => /term-verified|english-repaired/.test(x.why)));
+    assert.ok(!r.edits.some((x) => /term-verified|english-resolved/.test(x.why)));
     assert.deepEqual(e.runs.map((x) => x.i).sort(), [0, 1, 2]);
   }
 });
@@ -198,7 +201,7 @@ test("a recording that is NOT cut (single request) under the defaults: the check
   const r = await e.go();
   assert.equal(e.runs.length, 1);
   assert.equal(e.runs[0].system, P.SYSTEM_V407);
-  assert.ok(e.asks.some((a) => a.kind === "repair"), "the final check ran on the whole text");
+  assert.ok(e.asks.some((a) => a.kind === "resolve"), "the final check ran on the whole text");
   assert.equal(e.seconds.length, 1);
   assert.ok(r.text.includes("is induced through the action"));
 });

@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "../src/lib/audio.js";
+import { answer as resolveAnswer, kindOf, promptOf } from "./helpers/resolve-fake.mjs";
 import * as P from "../src/lib/audiopack.js";
 import * as V from "../src/lib/audioverify.js";
 import * as S from "../src/lib/audiosched.js";
@@ -50,16 +51,16 @@ function env({ n = 2, askJson, over = {} } = {}) {
   const chunks = Array.from({ length: n }, (_, i) => ({ blob: ogg(i), from: i * 300, to: (i + 1) * 300, overlapBefore: 0 }));
   const idx = new Map(chunks.map((c, i) => [c.blob.size, i]));
   const deps = {
-    sched, tmodel: "", keys: () => [], uploads: false, verify: false, staggerMs: 0, checkOn: true, log: (a, b) => logs.push([a, b]),
+    sched, tmodel: "", keys: () => [], uploads: false, verify: false, staggerMs: 0, checkOn: true, pointedVerify: true, log: (a, b) => logs.push([a, b]),
     pack: async () => ({ blob: new Blob([new Uint8Array(9000)]), before: 5e6, after: 9000, secs: n * 300, chunks }),
     cache: { get: async () => null, set: async () => {} }, parts: { get: async () => ({}), set: async () => {}, del: async () => {} },
     lists: () => ({ fast: [L31, L35], pro: [] }), ger: async (x) => ({ text: x, n: 0, skipped: "test" }),
     run: async (a) => { const i = idx.get(Buffer.from(a.parts[0].inlineData.data, "base64").length); events.push(`run-${i}`); return { text: SAY(i), model: a.models[0], finish: "STOP" }; },
     askJson: async (a) => {
-      const kind = a.body.generationConfig.responseSchema.properties.verdicts ? "verify" : "repair";
+      const kind = kindOf(a);
       asks.push({ kind, model: a.model, body: a.body }); events.push(`ask-${kind}`);
-      return askJson ? askJson(kind, a) : kind === "repair"
-        ? { text: JSON.stringify({ spans: [{ ar: "إز إنديوس ثرو ذا أكشن", en: "is induced through the action" }] }) }
+      return askJson ? askJson(kind, a) : kind === "resolve"
+        ? { text: JSON.stringify(resolveAnswer(promptOf(a), { english: [{ ar: "إز إنديوس ثرو ذا أكشن", en: "is induced through the action" }] })) }
         : { text: JSON.stringify({ verdicts: (a.body.contents[0].parts[1].text.match(/^\d+(?=\.)/gm) || []).map((id) => ({ id: Number(id), decision: "replace", text: "Tetany", confidence: "high" })) }) };
     },
     ...over,
@@ -70,14 +71,14 @@ function env({ n = 2, askJson, over = {} } = {}) {
 
 test("per piece: each piece gets ONE text repair and ONE short clip question, answered and applied; the changes are listed and reach the final text", async () => {
   const e = env({ n: 2 }), r = await e.go();
-  assert.equal(e.asks.filter((a) => a.kind === "repair").length, 2);
+  assert.equal(e.asks.filter((a) => a.kind === "resolve").length, 2);
   assert.equal(e.asks.filter((a) => a.kind === "verify").length, 2);
-  assert.ok(e.asks.filter((a) => a.kind === "repair").every((a) => a.model === L35), "text-only: the other Lite engine");
+  assert.ok(e.asks.filter((a) => a.kind === "resolve").every((a) => a.model === L35), "text-only: the other Lite engine");
   assert.ok(e.asks.filter((a) => a.kind === "verify").every((a) => a.model === L31 && a.body.contents[0].parts[0].inlineData));
   assert.equal(r.text.split("is induced through the action").length - 1, 2);
   assert.equal(r.text.split("Tetany").length - 1, 2); assert.ok(!r.text.includes("Tetanus"));
-  assert.ok(r.edits.filter((x) => x.why === "term-verified").length === 2 && r.edits.filter((x) => x.why === "english-repaired").length === 2);
-  assert.equal(r.check.repairEdits, 2); assert.equal(r.check.applied, 2);
+  assert.ok(r.edits.filter((x) => x.why === "term-verified").length === 2 && r.edits.filter((x) => x.why === "english-resolved").length === 2);
+  assert.equal(r.check.resolveEdits, 2); assert.equal(r.check.applied, 2);
   assert.ok(r.heard.includes("Tetanus"), "the first hearing is kept as it was");
 });
 
@@ -86,7 +87,7 @@ test("per piece: the check of an early piece is asked while a later piece is sti
   const gate = new Promise((res) => { release = res; }), order = [];
   const e = env({ n: 2, over: {
     run: async (a) => { const first = calls++ === 0; if (!first) await gate; order.push(first ? "run-first-done" : "run-second-done"); return { text: SAY(first ? 0 : 1), model: a.models[0], finish: "STOP" }; },
-    askJson: async (a) => { order.push("ask"); setTimeout(release, 30); return { text: a.body.generationConfig.responseSchema.properties.verdicts ? '{"verdicts":[]}' : '{"spans":[]}' }; },
+    askJson: async (a) => { order.push("ask"); setTimeout(release, 30); return { text: a.body.generationConfig.responseSchema.properties.verdicts ? '{"verdicts":[]}' : '{"english":[],"off":[]}' }; },
   } });
   await e.go();
   assert.ok(order.indexOf("ask") >= 0 && order.indexOf("ask") < order.indexOf("run-second-done"), order.join(" "));
@@ -95,7 +96,7 @@ test("per piece: the check of an early piece is asked while a later piece is sti
 test("per piece: the final stage does not ask again (no duplicate question for a piece already checked)", async () => {
   const e = env({ n: 2 });
   await e.go();
-  assert.equal(e.asks.length, 4, "2 pieces × (1 repair + 1 verify), nothing more at the end");
+  assert.equal(e.asks.length, 4, "2 pieces × (1 resolve + 1 verify), nothing more at the end");
 });
 
 test("per piece: a model that fails or answers rubbish costs nothing but the questions; the transcript is complete and unchanged", async () => {
@@ -113,3 +114,15 @@ test("per piece: off by default (the switch is not given) → no question at all
   assert.equal(e.asks.length, 0); assert.equal(r.check, undefined);
 });
 void Q; void S; void R;
+
+test("v5.0: the text request of a piece is asked WHILE its second hearing is still running (not after it), and the second hearing is merged into the text the request already repaired", async () => {
+  let release; const gate = new Promise((r) => { release = r; }), order = [];
+  const e = env({ n: 2, over: {
+    english: async () => { order.push("english-start"); await gate; order.push("english-done"); return { text: SAY(0) }; },
+    askJson: async (a) => { const kind = kindOf(a); order.push(`ask-${kind}`); if (kind === "resolve") setTimeout(release, 20); return { text: kind === "resolve" ? JSON.stringify(resolveAnswer(promptOf(a), { english: [{ ar: "إز إنديوس ثرو ذا أكشن", en: "is induced through the action" }] })) : '{"verdicts":[]}' }; },
+  } });
+  const r = await e.go({ english: "lite" });
+  assert.ok(order.indexOf("english-start") >= 0 && order.indexOf("ask-resolve") >= 0, order.join(" "));
+  assert.ok(order.indexOf("ask-resolve") < order.indexOf("english-done"), "the text request does not wait for the second hearing: " + order.join(" "));
+  assert.match(r.text, /is induced through the action/);
+});

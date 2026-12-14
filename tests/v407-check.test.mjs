@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as C from "../src/lib/audiocheck.js";
 import * as U from "../src/lib/audiosuspect.js";
 import * as A from "../src/lib/audio.js";
+import { answer as resolveAnswer, kindOf, promptOf } from "./helpers/resolve-fake.mjs";
 import * as S from "../src/lib/audiosched.js";
 import * as Q from "../src/lib/quota.js";
 import * as R from "../src/lib/router.js";
@@ -127,7 +128,7 @@ test("stage: repair (text) then verify (clip): both are applied, listed, counted
     if (q.kind === "repair") return { text: JSON.stringify({ spans: [{ ar: "إز إنديوس ثرو ذا أكشن", en: "is induced through the action" }] }) };
     return { text: JSON.stringify({ verdicts: q.items.map((it) => verdict(it.id, "replace", "Tetany")) }) };
   };
-  const r = await C.checkText({ text, pieces: [piece(0, 120, text)], terms: ["Tetany"], ask, clipFor: async () => AUDIO, load: fakeLoad });
+  const r = await C.checkText({ text, pieces: [piece(0, 120, text)], terms: ["Tetany"], ask, clipFor: async () => AUDIO, load: fakeLoad, opts: { verify: true, resolve: false } });
   assert.match(r.text, /is induced through the action/); assert.match(r.text, /Tetany/); assert.ok(!r.text.includes("Tetanus"));
   assert.deepEqual(asked.sort(), ["repair", "verify"]);
   assert.equal(r.info.repairEdits, 1); assert.equal(r.info.applied, 1); assert.equal(r.edits.length, 2);
@@ -170,7 +171,7 @@ test("stage: a deadline stops new questions and a slow answer is dropped, not wa
 test("stage: verify windows are planned with the check's own limits (a longer clip than the old second-hearing window)", async () => {
   const text = "وبيحصل Tetanus لما الكالسيوم يقل";
   const wins = [];
-  await C.checkText({ text, pieces: [piece(0, 300, text)], terms: ["Tetany"], ask: async () => ({ text: '{"verdicts":[]}' }), clipFor: async (w) => { wins.push(w); return AUDIO; }, load: fakeLoad });
+  await C.checkText({ text, pieces: [piece(0, 300, text)], terms: ["Tetany"], ask: async () => ({ text: '{"verdicts":[]}' }), clipFor: async (w) => { wins.push(w); return AUDIO; }, load: fakeLoad, opts: { verify: true } });
   assert.equal(wins.length, 1);
   assert.ok(wins[0].to - wins[0].from > 24 && wins[0].to - wins[0].from <= 60, "pad 20 s on each side, at most 60 s");
 });
@@ -188,7 +189,7 @@ function env(over = {}) {
     cache: { get: async () => null, set: async () => {} }, parts: { get: async () => ({}), set: async () => {}, del: async () => {} },
     lists: () => ({ fast: [L31, L35], pro: [] }), ger: async (x) => ({ text: x, n: 0, skipped: "test" }),
     run: async (a) => { calls.push(a); return { text: TXT, model: a.models[0], finish: "STOP" }; },
-    askJson: async (a) => { asks.push(a); return { text: JSON.stringify({ spans: [{ ar: "إز إنديوس ثرو ذا أكشن", en: "is induced through the action" }] }), usage: {} }; },
+    askJson: async (a) => { asks.push(a); return { text: JSON.stringify(resolveAnswer(promptOf(a), { english: [{ ar: "إز إنديوس ثرو ذا أكشن", en: "is induced through the action" }] })), usage: {} }; },
     ...over,
   };
   const file = new File([new Uint8Array(5000).map((_, i) => (i * 11 + seq) & 255)], "Calcium.mp3", { type: "audio/mpeg" });
@@ -199,11 +200,11 @@ test("end to end: with the flag on, English written in Arabic letters is repaire
   const e = env();
   const r = await e.go();
   assert.match(r.text, /is induced through the action/);
-  assert.ok(r.edits.some((x) => x.why === "english-repaired"));
+  assert.ok(r.edits.some((x) => x.why === "english-resolved"));
   assert.equal(e.asks.length, 1);
   assert.equal(e.asks[0].model, L35, "text-only goes to the OTHER Lite engine first");
   assert.ok(!JSON.stringify(e.asks[0].body).includes(e.key));
-  assert.equal(r.check.repairEdits, 1);
+  assert.equal(r.check.resolveEdits, 1);
   assert.equal(e.calls.length, 1, "the transcript itself is still one request");
 });
 

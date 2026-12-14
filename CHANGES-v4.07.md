@@ -1,3 +1,20 @@
+# v5.0 · root solutions instead of patches (the fifth real run, and a plan written first: PLAN-v5.0-root-solutions.md)
+
+The fifth run's report showed what the earlier fixes could not reach.  Facts from it, then what changed.
+
+| Fact in the real report / transcript | Root cause | What v5.0 does |
+|---|---|---|
+| the audio verification asked 9 questions, applied 0 (≈ 25 asked, 1 applied over three runs) | a feature that never earned its requests | **OFF by default** (`clinix:audio:verify = "1"` brings it back) |
+| «ثلث» (one third) → `cells`; earlier «أنتم» → Anatomy, «بلد» (a country) → blood | the sound key of an ordinary word equals that of an English term; the defence was a hand list of words not to touch | `src/data/arcommon.js`: the 13 000 most frequent dialect words of a 5.8-billion-word corpus (CAMeL, CC BY-SA 4.0), with clitics stripped. A word that is ordinary by the corpus is never turned into English by sound alone. **Measured:** over those 13 000 words the corrector put English on 104 of them without the gate, on 0 with it |
+| English in Arabic letters left behind (بيتنق، ثرومبين، الفايبنوجين، مينتال ريتاردد، الأريس أوف نيرفز سيستم) and `not-in-text 16`, `already-latin 18`, `nested 20` in the log | no list can hold every term; and the model was asked to hand back the exact Arabic text of each place, which then had to be found again | `src/lib/audioresolve.js`: every Arabic-letter word of the piece carries a number; the model answers «words 40 to 43 are "arrest of nervous system"» — nothing to find, nothing to overlap. Guard: the sound must match, no negation or number, an ordinary word only next to an English one, ≤ 8 words, no overlap |
+| administrative sentences kept because they hold a Latin word («midterm», «blood») | deciding «lecture or not» by the words a sentence contains | the SAME request also names the sentences that are not the lecture (what the sentence does: management, talk to one student, exam dates/times/platform), by number. Guards: never a sentence with a term of the student's files or a resolved English term, never one of > 60 words, never more than 30 %. The v4.09 lexicon filter stays as the safety net when the request fails |
+| one piece took 90 s (the others 6–37 s): 149 s instead of 79 s | no control of the tail of the requests | **hedged request**: a piece slower than 2.5 × the median time per audio second of the finished pieces (at least 40 s) gets a second identical request; the first answer wins, the other is cancelled |
+| the slowest piece: hearing ended at 111 s, its second hearing at 126 s, its check at 147 s — one after the other | the text request waited for the second hearing, and both held a lane | the text request starts the moment the first hearing ends, beside the second hearing; both are finished after the pool, and the second hearing is merged into the text the request already repaired |
+
+**Decided against, with the evidence:** (1) a Bloom-filter lexicon to FIND English: the measurement showed that words such as «هارت», «ماوس», «سيستم» are frequent in Arabic text too, so the corpus recognises only 62 % of the English that was in the real transcripts: it cannot be the detector, it is an excellent protector of ordinary words. (2) a trained character-n-gram classifier: the same reason, plus it would learn the artefacts of the transliteration generator.
+
+**Not measured, and it matters:** how well Gemini answers the numbered request (which words it finds, which sentences it names).  Everything the model says goes through the guards above, so a bad answer can cost recall, not text; but its recall on real audio-derived text is unknown here (no key).  Licence: `src/data/arcommon.js` is CC BY-SA 4.0 (see NOTICE-arcommon.md; not legal advice).
+
 # v4.10 · the fourth real run (a cardiovascular lecture) — everyday English in Arabic letters, and more classroom talk
 
 | Seen in the transcript | Root cause | Fix |

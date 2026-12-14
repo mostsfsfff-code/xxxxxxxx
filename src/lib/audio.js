@@ -43,9 +43,10 @@ import { normalizeSpelling, reviewSpans, endLooksCut, thinPieces } from "./audio
 import { verifyByEar, verifyOn, VERIFY, loadPieces, cutPackets } from "./audioverify.js";
 import { suspectItems, sparsePieces, speechSecs, countWords } from "./audiosuspect.js";
 import { filterOffTopic, offTopicOn } from "./audiooffTopic.js";
+import { buildResolveBody } from "./audioresolve.js";
 import { checkText, checkOn, buildRepairBody, buildVerifyBody, askJson, PIECE_RUN } from "./audiocheck.js";
 import { pickPrompts } from "./audioprompt.js";
-import { termsFlag, streamFlag, englishFlag } from "./audioflags.js";
+import { termsFlag, streamFlag, englishFlag, verifyFlag } from "./audioflags.js";
 import { createGlossary, glossaryNote, latinDensity, contextTerms, termsNote, vocabularyTerms, extractPhrases, positionalTerms } from "./audioterms.js";
 import { gerCorrect } from "./audioger.js";
 import { hearEnglish, mergeEnglish, loneArticles, ENGLISH, ENGLISH_SYSTEM } from "./audioenglish.js";
@@ -239,7 +240,7 @@ export function nextStronger(list, tried) {
    One AbortSignal stops every stage: the compression loop, the upload (XHR abort), the ACTIVE polling and the transcription request. */
 export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {}, onProgress = () => {}, context = null, terms: termsIn = null, english = englishFlag(), reuse = true, deps = {} } = {}) {
   const trail = [], started = Date.now();
-  const d = { run: runOnce, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, recall: recallUpload, remember: rememberUpload, forget: forgetUpload, log: debugLog, parts: partsStore, sched: audioScheduler, viaModel: transcribeViaModel, ger: gerCorrect, verify: verifyOn(), checkOn: checkOn(), ...deps };
+  const d = { run: runOnce, upload: uploadToGoogle, cache: audioCache, lists: getModelLists, toWav: decodeToWav, uploads: FILES_ENABLED, pack: packAudio, recall: recallUpload, remember: rememberUpload, forget: forgetUpload, log: debugLog, parts: partsStore, sched: audioScheduler, viaModel: transcribeViaModel, ger: gerCorrect, verify: verifyOn(), checkOn: checkOn(), pointedVerify: verifyFlag(), ...deps };
   const P = d.prompts || pickPrompts({ system: AUDIO_SYSTEM, user: AUDIO_USER, note: LITE_NOTE, context: contextNote });      // v4.07: the default is the v4.00 text; "clinix:audio:prompt" = "v407" selects audioprompt.js
   const sink = d.log;
   d.log = (tag, detail) => {
@@ -337,17 +338,18 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   const makeCheckIO = (sig) => {
     const lists = d.lists(apiKey), all = [...new Set([...(lists.fast || []), ...(lists.pro || [])])];
     const keys = [...new Set([apiKey, ...ownKeys()])].filter(Boolean);
-    const ask = async ({ kind, paragraph, audio, items }) => {
+    const ask = async ({ kind, paragraph, prompt, audio, items }) => {
       const lites = d.liteModels || liteAudioModels(all);
-      let models = kind === "repair" ? [...lites].reverse() : [...lites];                 // text-only → 3.5 Lite first; audio stays on 3.1 Lite
-      const chars = kind === "repair" ? String(paragraph || "").length : 1200, clipSecs = kind === "repair" ? 0 : 60;
+      const textOnly = kind === "repair" || kind === "resolve";
+      let models = textOnly ? [...lites].reverse() : [...lites];                           // text-only → 3.5 Lite first; audio stays on 3.1 Lite
+      const chars = textOnly ? String(paragraph || prompt || "").length : 1200, clipSecs = textOnly ? 0 : 60;
       for (let n = 0; n < 2 && models.length; n++) {
         const options = models.flatMap((model) => keys.map((key) => ({ key, model, tokens: d.sched.estimate(model, clipSecs, chars), clamp: true })));
         const ticket = await d.sched.acquire(options, { signal: sig, maxWaitMs: d.maxWaitMs === undefined ? SCHED.maxWaitMs : d.maxWaitMs });
         if (!ticket) break;
         try { noteSend(ticket.key, ticket.model); } catch (e) { /* books only */ }
         try {
-          const body = kind === "repair" ? buildRepairBody({ model: ticket.model, paragraph }) : buildVerifyBody({ model: ticket.model, audio, items });
+          const body = kind === "resolve" ? buildResolveBody({ model: ticket.model, prompt }) : kind === "repair" ? buildRepairBody({ model: ticket.model, paragraph }) : buildVerifyBody({ model: ticket.model, audio, items });
           const r = await (d.askJson || askJson)({ apiKey: ticket.key, model: ticket.model, body, signal: sig });
           ticket.ok({ promptTokens: r.usage && r.usage.promptTokenCount, secs: clipSecs });
           return r;
@@ -638,6 +640,22 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     const bump = (i, f) => { fracs[i] = Math.max(fracs[i] || 0, Math.min(1, f)); show(); };
     /* v4.07 · the terms of THIS piece's stretch of the files (only with "clinix:audio:terms" = "pos", and only when the terms came from the files: a list the caller gave stays as given) */
     const posOn = (d.termsPos === undefined ? termsPosOn() : d.termsPos) && !Array.isArray(termsIn);
+    /* v5.0 · THE TAIL OF THE REQUESTS.  The third real run: pieces of ≈ 300 s took 11–37 s, one took 90 s, and the whole job took 149 s instead of 79 s.  A piece that has taken more than 2.5 × the median time per audio second of the pieces
+       finished so far (and at least 40 s) gets a SECOND identical request; the first answer wins, the other is cancelled.  Costs one extra request only for the slow outlier (the pool is at most as wide as before; RPM is respected by the scheduler). */
+    const lat = [];
+    const hedgeAfter = (secs) => { const med = lat.length >= 2 ? [...lat].sort((x, y) => x - y)[Math.floor(lat.length / 2)] : 0; return Math.max(d.hedgeMinMs === undefined ? 40000 : d.hedgeMinMs, 2.5 * med * secs); };
+    const hedge = (start, secs, i) => new Promise((resolve, reject) => {
+      const a = linkedController(ctrl.signal); let b = null, settled = false, pending = 1, lastErr = null, timer = null;
+      const win = (v, mine, theirs) => { if (settled) return; settled = true; clearTimeout(timer); try { theirs && theirs.abort(); } catch (e) { /* ignore */ } resolve({ v, mine }); };
+      const lose = (e) => { lastErr = lastErr || e; if (--pending === 0 && !settled) { settled = true; clearTimeout(timer); reject(lastErr); } };
+      const ma = {}; start(a.signal, ma, true).then((v) => win(v, ma, b), lose);
+      timer = setTimeout(() => {
+        if (settled || ctrl.signal.aborted) return;
+        b = linkedController(ctrl.signal); pending++; stats.hedged = (stats.hedged || 0) + 1;
+        d.log("audio-hedge", { piece: i + 1, afterMs: Math.round(hedgeAfter(secs)) });
+        const mb = {}; start(b.signal, mb, false).then((v) => win(v, mb, a), lose);
+      }, hedgeAfter(secs));
+    });
     const posHint = (c, i) => {
       if (!posOn) return undefined;
       try {
@@ -672,7 +690,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       const parts = await partsOf(c.blob), note = glossaryNote(glossary.top(40)), tail = i > 0 && heardSoFar[i - 1] ? lastWords(heardSoFar[i - 1]) : "";
       if (note) parts.push({ text: note });
       if (tail) parts.push({ text: (P.context || contextNote)(tail) });
-      const firstHearing = runGuarded({ patient, hintText: posHint(c, i), parts, secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${nTag()}`, meta, onChars: (len) => bump(i, Math.min(0.97, len / expected)) });
+      const firstHearing = hedge((sig, m, primary) => runGuarded({ patient, hintText: posHint(c, i), parts, secs: csecs, sig, tag: `chunk ${i + 1}/${nTag()}`, meta: m, onChars: primary ? (len) => bump(i, Math.min(0.97, len / expected)) : () => {} }), csecs, i).then(({ v, mine }) => { Object.assign(meta, mine); return v; });
       let twin = enMode === "suspect" ? null : startSecond({ blob: c.blob, mime: "audio/ogg", secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${nTag()}` });
       let raw;
       try { raw = await firstHearing; }
@@ -685,6 +703,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
         return { text: heardSoFar[i], fixed: heardSoFar[i], fixes: [], model: "" };
       }
       fracs[i] = 1; show();
+      lat.push((Date.now() - t0) / csecs);
       const t = cleanTranscript(raw), text = hasSpeech(t) ? dropEcho(tail, t) : "";
       heardSoFar[i] = text;
       if (!meta.incomplete && text) { saved[idOf(c, i)] = { text, model: meta.model || "" }; writing = writing.then(() => d.parts.set(fp, { ...saved })); await writing; }
@@ -692,11 +711,20 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
       d.log("audio-chunk-time", { piece: i + 1, of: nTag(), audioSecs: Math.round(csecs), ms: Date.now() - t0, model: meta.model || "?", attempts: meta.attempts || 0, retriesSoFar: stats.retries - r0, latinDensity: Math.round(dn.density * 100) / 100, glossary: !!note });
       const missedBefore = en.missed;
       twin = lateSecond(twin, text, { blob: c.blob, mime: "audio/ogg", secs: csecs, sig: ctrl.signal, tag: `chunk ${i + 1}/${nTag()}` });
-      const second = await withEnglish(twin, text, { sig: ctrl.signal, tag: `chunk ${i + 1}/${nTag()}` });
-      if (enMode !== "off" && !meta.incomplete && text && en.missed === missedBefore) { saved[idOf(c, i)] = { text, model: meta.model || "", fixed: second.text, fixes: second.edits }; writing = writing.then(() => d.parts.set(fp, { ...saved })); await writing; }
-      /* v4.07 · the pointed check of THIS piece starts now and runs beside the pieces that are still being heard; it is awaited once, after the pool (never inside a lane) */
-      const checkP = d.checkOn && text ? checkText({ text: second.text === undefined ? text : second.text, pieces: [{ from: c.from, to: c.to, blob: c.blob, text }], terms, ...makeCheckIO(ctrl.signal), load: d.loadPieces || loadPieces, voiced: voicedOf(), signal: ctrl.signal, log: d.log, opts: PIECE_RUN }).catch((e) => { if (e && e.name === "AbortError") throw e; return null; }) : null;
-      return { text, fixed: second.text, fixes: second.edits, model: meta.model || "", ...(checkP ? { checkP } : {}) };
+      /* v5.0 · the text request of THIS piece (English in Arabic letters + the sentences that are not the lecture) starts NOW, beside the second hearing — not after it.  The log of the third real run showed the tail:
+         the slowest piece finished at 111 s, its second hearing at 126 s, its check at 147 s, one after the other.  Both now run while the other pieces are still being heard; the rest (`finish`) is awaited once, after the pool,
+         so a lane is never held for them.  The second hearing is then merged into the text the request already repaired. */
+      const checkP = d.checkOn && text ? checkText({ text, pieces: [{ from: c.from, to: c.to, blob: c.blob, text }], terms, ...makeCheckIO(ctrl.signal), load: d.loadPieces || loadPieces, voiced: voicedOf(), signal: ctrl.signal, log: d.log, opts: { ...PIECE_RUN, verify: !!d.pointedVerify, off: offOn() } }).catch((e) => { if (e && e.name === "AbortError") throw e; return null; }) : null;
+      const finish = async () => {
+        const cr = checkP ? await checkP : null;
+        const changed = !!cr && (cr.edits.length || (cr.removed || []).length) && hasSpeech(cr.text);
+        const base = changed ? cr.text : text;
+        const second = await withEnglish(twin, base, { sig: ctrl.signal, tag: `chunk ${i + 1}/${nTag()}` });
+        if (enMode !== "off" && !meta.incomplete && text && en.missed === missedBefore) { saved[idOf(c, i)] = { text, model: meta.model || "", fixed: second.text, fixes: second.edits }; writing = writing.then(() => d.parts.set(fp, { ...saved })); await writing; }
+        const mine = changed ? [...cr.edits, ...(cr.removed || []).map((x) => ({ from: x.text.slice(0, 240), to: "", why: "off-topic" }))] : [];
+        return { fixed: second.text !== undefined ? second.text : changed ? cr.text : undefined, fixes: [...mine, ...(second.edits || [])], cinfo: cr ? cr.info : null, ran: !!checkP };
+      };
+      return { text, model: meta.model || "", finish };
     };
     /* several in flight: the scheduler keeps the per-minute allowances, so the pool only bounds memory and connections.  An empty allowance does not abort the pieces already running */
     const width = live ? Math.min(CHUNK.parallelMax, Math.max(6, parallelFor(CHUNK.parallelMax, keyCount()))) : Math.min(chunks.length, CHUNK.parallelMax, Math.max(6, parallelFor(chunks.length, keyCount())));
@@ -737,15 +765,14 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     }
     /* v4.07 · the per-piece checks are in by now (each had its own deadline): their changes go into the piece's text before the pieces are glued */
     let checked = false;
-    const sums = { repairEdits: 0, applied: 0, verifyAsked: 0, repairAsked: 0, unclear: 0, failed: 0, late: 0 };
-    for (const r of done) {
-      if (!r || !r.checkP) continue;
-      checked = true;
-      const c = await r.checkP;
-      if (!c) continue;
-      for (const k of Object.keys(sums)) sums[k] += c.info[k] || 0;
-      if (c.edits.length && hasSpeech(c.text)) { r.fixed = c.text; r.fixes = [...(r.fixes || []), ...c.edits]; }
-    }
+    const sums = { repairEdits: 0, applied: 0, verifyAsked: 0, repairAsked: 0, resolveAsked: 0, resolveEdits: 0, offN: 0, offWords: 0, unclear: 0, failed: 0, late: 0 };
+    await Promise.all(done.map(async (r) => {                                       // v5.0: the second hearing and the text request of every piece, running since its first hearing ended
+      if (!r || !r.finish) return;
+      const t = await r.finish(); delete r.finish;
+      r.fixed = t.fixed; r.fixes = t.fixes;
+      if (t.ran) checked = true;
+      if (t.cinfo) for (const k of Object.keys(sums)) sums[k] += t.cinfo[k] || 0;
+    }));
     if (checked) { stats.check = sums; d.log("audio-check", { perPiece: true, ...sums }); }
     /* v3.91 · no second audio pass here any more: an Arabized English term is restored afterwards, in TEXT, by ONE Flash request for the whole lecture (audioger.js) */
     const texts = done.map((r) => r.text), overlaps = chunks.slice(1).map((c) => c.overlapBefore || 0), fixes = done.flatMap((r) => r.fixes || []);
@@ -754,6 +781,7 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
 
   /* v3.42 · the upload is the slow part: shrink to 16 kHz mono Opus first (null = send the original as before). v3.84.8: the outcome (sizes or the reason for the fallback) goes to the debug log */
   let res, packed = null;
+  const offOn = () => (d.offTopic === undefined ? offTopicOn() : !!d.offTopic);                 // v5.0: the model may also name the sentences that are not the lecture
   const voicedOf = () => (packed && packed.voiced) || null;                      // v4.07: known only after packing (a piece checked while packing goes on is located by text position)
   const onReport = (r) => d.log("audio-pack", r.ok
     ? { before: r.before, after: r.after, ratio: Math.round((r.after / r.before) * 100) / 100, secs: r.secs, kbps: Math.round((r.bitrate || 0) / 1000), ms: r.ms, ...(r.dsp ? { dsp: r.dsp } : {}) }
@@ -837,8 +865,8 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
     prog.stage("transcribing", 0.99, "جاري التحقق من المواضع المشكوك فيها…", "");
     try {
       const { ask, clipFor } = makeCheckIO(signal);
-      const c = await checkText({ text, pieces, terms, ask, clipFor, load: d.loadPieces || loadPieces, voiced: voicedOf(), signal, log: d.log });
-      if (c.edits.length && hasSpeech(c.text)) { text = c.text; edits = edits.concat(c.edits); }
+      const c = await checkText({ text, pieces, terms, ask, clipFor, load: d.loadPieces || loadPieces, voiced: voicedOf(), signal, log: d.log, opts: { verify: !!d.pointedVerify, off: offOn() } });
+      if ((c.edits.length || (c.removed || []).length) && hasSpeech(c.text)) { text = c.text; edits = edits.concat(c.edits, (c.removed || []).map((x) => ({ from: x.text.slice(0, 240), to: "", why: "off-topic" }))); }
       check = c.info;
     } catch (e) { if (e && e.name === "AbortError") throw e; d.log("audio-check", { failed: String((e && e.message) || e).slice(0, 100) }); }
   }
@@ -885,6 +913,10 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   if (stats.failedParts.length) checks = { ...checks, failedParts: stats.failedParts };
   const lone = loneArticles(text);
   if (lone) checks = { ...checks, loneArticles: lone };
+  {                                                                                // the sentences the MODEL named (per piece, or in the final check) + the local filter's
+    const viaModel = (stats.check && stats.check.offN) || (check && check.offN) || 0, wordsModel = (stats.check && stats.check.offWords) || (check && check.offWords) || 0;
+    if (viaModel) offTopic = { n: (offTopic ? offTopic.n : 0) + viaModel, words: (offTopic ? offTopic.words : 0) + wordsModel };
+  }
   if (offTopic) checks = { ...checks, offTopic };
   const extra = { ...(text !== heard ? { heard } : {}), edits, review, checks };
   const rec = { text, ...extra, via: res.via, at: Date.now() };

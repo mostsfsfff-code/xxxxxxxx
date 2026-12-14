@@ -66,7 +66,8 @@ export function splitPrefix(word, english) {
   return best;
 }
 
-export function refusal(wrong, english) {
+/* `arabicLetters: false` — the caller has ALREADY established that this is not an ordinary Arabic word (the corpus gate of audiophon.isOrdinaryArabic), so ق ع ح خ in it prove nothing: «بيتنق» is «pitting» */
+export function refusal(wrong, english, { arabicLetters = true } = {}) {
   const w = tokens(wrong);
   if (!w.length || w.length > 8) return "span";
   if (w.some((t) => NEG_SAFE.test(t.k))) return "negation";
@@ -74,7 +75,7 @@ export function refusal(wrong, english) {
   const digits = (s) => (String(s).match(/\d+/g) || []).join(",");
   if (digits(wrong) && digits(wrong) !== digits(english)) return "number";
   if (spelledOut(wrong, english)) return "";
-  if (ARABIC_ONLY.test(wrong)) return "arabic-word";
+  if (arabicLetters && ARABIC_ONLY.test(wrong)) return "arabic-word";
   const latin = !/[؀-ۿ]/.test(wrong);
   const sim = splitPrefix(wrong, english).sim;
   return sim >= (latin ? ENGLISH.simLatin : ENGLISH.sim) ? "" : "sounds-different";

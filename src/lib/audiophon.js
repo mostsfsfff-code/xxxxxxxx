@@ -14,6 +14,7 @@
 
 import { BASE_DICT, parseDict } from "./audiodict.js";
 import { isEasy } from "./parse.js";
+import { ARCOMMON } from "../data/arcommon.js";
 
 /* Why so strict: the sound key has no vowels, so a short key is shared by many ordinary Arabic words (measured: «بالاسم» and «Plasma» have the SAME key).
    A term is therefore trusted by sound alone only when its key is long; a short key needs EVIDENCE that the lecture really contains the term: the curated spelling, the same term
@@ -113,6 +114,28 @@ export const ARABIC_ONLY = /[قعحخ]/;
 /* v4.10 · ordinary Arabic words that are ALSO how the lecturer's English sounds in Arabic letters: «بلد» (a country) for «blood», «رايت» (I saw) for «right», «تو» (just now) for «two».
    They become English only when an English word stands right next to them («بلد deoxygenated», «رايت atrium»). */
 export const HOMOGRAPH = new Set(["بلد", "رايت", "تو"].map((w) => normAr(w)));
+/* v5.0 · ORDINARY ARABIC, by corpus: the words that are very frequent in dialect text (src/data/arcommon.js, from the CAMeL frequency lists).  The sound key of «ثلث» (one third) is «SLS» = «cells», that of «أنتم» is «NTM» = «Anatomy»:
+   a hand list of such words is never complete, the corpus is.  A word whose stem (after the usual clitics) is in the list is never turned into English by sound alone — only by an explicit dictionary alias or an English word right next to it. */
+let _ord = null, _gate = true;
+export const setOrdinaryGate = (on) => { _gate = !!on; };
+const ORD_PRE = ["", "و", "ف", "ب", "ل", "ك", "ال", "وال", "بال", "لل", "فال", "كال", "ولل", "وب", "ول", "بي", "وبي", "بت", "هي", "هت", "هن", "بن", "ه", "ح", "م", "ما", "مب", "وه", "وبت", "يت", "ا", "وا", "لا", "ولا"];
+const ORD_SUF = ["", "ه", "ها", "هم", "ك", "كم", "ي", "نا", "ش", "وا", "ون", "ات", "ين", "ان", "ته", "تها", "تك", "هما", "يه", "تي"];
+export function isOrdinaryArabic(token) {
+  if (!_gate) return false;
+  if (!_ord) _ord = new Set(ARCOMMON.split(" "));
+  const k = normAr(String(token || "")).replace(/[^\u0621-\u064A]/g, "");
+  if (k.length < 2) return false;
+  for (const p of ORD_PRE) {
+    if (p && !k.startsWith(p)) continue;
+    const r = k.slice(p.length);
+    for (const sfx of ORD_SUF) {
+      if (sfx && !r.endsWith(sfx)) continue;
+      const st = sfx ? r.slice(0, r.length - sfx.length) : r;
+      if ((st.length >= 3 || (!p && !sfx && st.length >= 2)) && _ord.has(st)) return true;
+    }
+  }
+  return false;
+}
 export function nearLatin(src, s, e) { return /[A-Za-z]{3,}[\s\u0640]*(?:[\u0621-\u064A]{1,3}[\s\u0640]+)?$/.test(src.slice(Math.max(0, s - 40), s)) || /^[\s\u0640]*(?:[\u0621-\u064A]{1,3}[\s\u0640]+){0,2}[A-Za-z]{3,}/.test(src.slice(e, e + 40)); }
 
 /* v4.08 · a detached article («ال» / «الـ» with a space after it) is a GAP only when what follows cannot be its noun: the end of the text, a punctuation mark, an ordinary function word («اسمها ال دي بتبني»), or a verb form («ال بتبني»).
@@ -254,6 +277,7 @@ export function createCorrector({ extra = [], ctxTerms = [], dict = BASE_DICT } 
           const enLetters = best.row.en.replace(/[^A-Za-z]/g, "").length;
           if (enLetters >= 6 && Math.min(best.v.rest.length, stem.length) < enLetters * 0.6) continue;
         }
+        if (best && !best.alias && toks.slice(i, j + 1).every((t) => isOrdinaryArabic(t.n)) && !nearLatin(src, first.s, lastTok.e)) continue;      // v5.0: a word — or a phrase made only of words — that is ordinary by the corpus is not English by sound alone
         if (n === 1 && best && HOMOGRAPH.has(best.v.rest) && !nearLatin(src, first.s, lastTok.e)) continue;      // v4.10: «بلد» (a country) and «رايت» (I saw) are English («blood», «right») only next to an English word
         if (!best.alias && n === 1 && isLoan(first.n)) continue;
         if (!best.alias && best.row.lec && n > 1 && toks.slice(i, i + n).some((t) => isLoan(t.n))) continue;

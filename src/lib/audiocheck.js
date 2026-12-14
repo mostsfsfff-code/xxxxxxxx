@@ -7,12 +7,13 @@
    a sound that matches, no negation, no number, no word with ق ع ح خ, a cap on the share of words changed).  Every change is listed with its original.
    Honest limit: whether the model really HEARS the right word is unmeasured.  Turn it on only when `npm run asr:eval` says it helps (docs: v4.07). */
 import { requestJson } from "./jsonrequest.js";
-import { checkFlag } from "./audioflags.js";
+import { checkFlag, verifyFlag } from "./audioflags.js";
 import { assertModel, clampLevel } from "./models.js";
 import { lintBody } from "./one-call.js";
 import { refusal, splitPrefix } from "./audioenglish.js";
 import { arKey, enKey, keySim, normAr } from "./audiophon.js";
 import { suspectItems, arEnRunItems } from "./audiosuspect.js";
+import { plan as resolvePlan, render as resolveRender, parseResolve, applyResolve, parts as resolveParts } from "./audioresolve.js";
 import { planWindows } from "./audioverify.js";
 
 export const CHECK = { maxOut: 4096, timeoutMs: 60000, share: 0.08, floor: 3, repairShare: 0.6, repairFloor: 40, maxItems: 12, maxRepairChars: 6000, minRepairArabic: 20, simLatin: 0.5 };
@@ -256,7 +257,7 @@ export async function askJson({ apiKey, model, body, signal, request = requestJs
 void arKey; void enKey; void keySim;
 
 /* ───────── the stage ───────── */
-export const CHECK_RUN = { repair: true, verify: true, repairAll: true, maxRepair: 8, maxItems: CHECK.maxItems, deadlineMs: 45000, window: { padSecs: 20, tailSecs: 20, maxWindows: 6, maxWindowSecs: 60, maxShare: 1, timeoutMs: CHECK.timeoutMs } };
+export const CHECK_RUN = { resolve: true, off: true, repair: true, verify: false, repairAll: true, maxRepair: 8, maxItems: CHECK.maxItems, deadlineMs: 45000, window: { padSecs: 20, tailSecs: 20, maxWindows: 6, maxWindowSecs: 60, maxShare: 1, timeoutMs: CHECK.timeoutMs } };
 
 /* the check of ONE piece while the others are still being heard: one text request, one short clip, a shorter deadline */
 export const PIECE_RUN = { maxRepair: 2, maxItems: 5, deadlineMs: 30000, window: { maxWindows: 1 } };
@@ -284,7 +285,8 @@ const raceDeadline = (promise, ms) => { let t; return Promise.race([promise, new
 export async function checkText({ text, pieces = null, terms = [], ask, clipFor, load, voiced = null, signal, log = () => {}, opts = {}, now = () => Date.now() }) {
   const o = { ...CHECK_RUN, ...opts, window: { ...CHECK_RUN.window, ...(opts.window || {}) } };
   const t0 = now();
-  const info = { repairAsked: 0, repairEdits: 0, verifyAsked: 0, items: 0, applied: 0, unclear: 0, failed: 0, late: 0, rejected: {} };
+  const info = { repairAsked: 0, repairEdits: 0, resolveAsked: 0, resolveEdits: 0, offN: 0, offWords: 0, verifyAsked: 0, items: 0, applied: 0, unclear: 0, failed: 0, late: 0, rejected: {} };
+  const removed = [];
   const gone = () => { if (signal && signal.aborted) throw Object.assign(new Error("abort"), { name: "AbortError" }); };
   const left = () => o.deadlineMs - (now() - t0);
   const bump = (r) => { for (const [k, n] of Object.entries(r || {})) info.rejected[k] = (info.rejected[k] || 0) + n; };
@@ -292,7 +294,34 @@ export async function checkText({ text, pieces = null, terms = [], ask, clipFor,
   let cur = String(text || "");
   gone();
 
-  if (o.repair && typeof ask === "function") {
+  /* v5.0 · the numbered request: English-in-Arabic-letters AND the sentences that are not the lecture, one request per part of ≤ 6000 characters (a piece is one part) */
+  if (o.resolve && typeof ask === "function") {
+    const ps = resolveParts(cur).slice(0, o.maxRepair);
+    const done = await Promise.all(ps.map(async (part) => {
+      const sub = cur.slice(part.start, part.end), pl = resolvePlan(sub);
+      if (pl.tokens.length < 8) return null;
+      if (left() <= 0) { info.late++; return null; }
+      try {
+        info.resolveAsked++;
+        const r = await raceDeadline(ask({ kind: "resolve", prompt: resolveRender(pl) }), left());
+        if (r === "late" || !r) { if (r === "late") info.late++; return null; }
+        const ans = parseResolve(r.text);
+        if (!ans) { info.failed++; return null; }
+        const a = applyResolve(pl, o.off ? ans : { ...ans, off: [] }, { terms }); bump(a.rejected);
+        return (a.edits.length || a.removed.length) ? { part, a } : null;
+      } catch (e) { if ((e && e.name === "AbortError") || (signal && signal.aborted)) throw e; info.failed++; return null; }
+    }));
+    gone();
+    if (done.some(Boolean)) {
+      let out = "", at = 0;
+      for (const x of done.filter(Boolean).sort((p, q) => p.part.start - q.part.start)) {
+        out += cur.slice(at, x.part.start) + x.a.text; at = x.part.end;
+        edits.push(...x.a.edits); info.resolveEdits += x.a.edits.length; info.repairEdits += x.a.edits.length;
+        for (const rm of x.a.removed) { removed.push(rm); info.offN++; info.offWords += rm.words; }
+      }
+      cur = out + cur.slice(at);
+    }
+  } else if (o.repair && typeof ask === "function") {
     /* v4.08: asked for EVERY segment that holds Arabic speech.  The real run had «الماوس كافتي بروبر», «السمول»، «الجيجينم»، «سكند بارت أوف» in pieces where the closed-class detector (function words, -tion/-ing) found nothing, so nothing was asked. */
     const hasArabic = (t) => (t.match(/[\u0600-\u06FF]{2,}/g) || []).length >= 8;
     const segs = segments(cur), targets = segs.filter((s) => (o.repairAll === false ? arEnRunItems(cur.slice(s.start, s.end)).length > 0 : hasArabic(cur.slice(s.start, s.end)))).slice(0, o.maxRepair);
@@ -354,5 +383,5 @@ export async function checkText({ text, pieces = null, terms = [], ask, clipFor,
   }
   info.ms = now() - t0;
   try { log("audio-check", info); } catch (e) { /* log only */ }
-  return { text: cur, edits, info };
+  return { text: cur, edits, removed, info };
 }

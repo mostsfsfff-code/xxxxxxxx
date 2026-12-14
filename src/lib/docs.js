@@ -327,6 +327,13 @@ export function itemsFromSaved(imageUrl, doc) {
 }
 
 /* the part(s) of every Gemini request that carry the source */
+/* v5.04 · for the ANALYSIS of anything transcribed from sound, recording or video (not chat / exam, not slides).  Kept short, and it asks for no extra output, so it adds as little time as possible */
+export function audioAnalysisNote(doc) {
+  const names = ((doc && doc.items) || []).filter((it) => it.audio).map((it) => `"${String(it.name || "").replace(/"/g, "'")}"`);
+  if (!names.length) return [];
+  return [{ text: `SPEECH TRANSCRIPT: ${names.join(", ")} was transcribed automatically, so some spoken English words appear phonetically in Arabic letters or slightly misheard. Where you use one, identify it by sound and sentence context and write the correct English word (سكليروسيس → sclerosis). Real Arabic stays Arabic; never change a number, dose or negation; if unsure, keep it as written rather than guess. Do this silently: no list of corrections, no rewritten transcript.` }];
+}
+
 export function sourceParts(doc, dataUrl) {
   if (!doc) return [{ inlineData: { mimeType: "image/jpeg", data: (dataUrl || "").split(",")[1] } }];
   const items = itemsFromSaved(null, doc);

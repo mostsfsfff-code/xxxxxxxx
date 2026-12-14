@@ -49,6 +49,7 @@ import { pickPrompts } from "./audioprompt.js";
 import { termsFlag, streamFlag, englishFlag, verifyFlag } from "./audioflags.js";
 import { createGlossary, glossaryNote, latinDensity, contextTerms, termsNote, vocabularyTerms, extractPhrases, positionalTerms } from "./audioterms.js";
 import { gerCorrect } from "./audioger.js";
+import { restoreFromSelf } from "./audioself.js";
 import { hearEnglish, mergeEnglish, loneArticles, ENGLISH, ENGLISH_SYSTEM } from "./audioenglish.js";
 import { audioModelOrder, liteAudioModels, TRANSCRIBE_MODEL } from "./models.js";
 import { audioScheduler, redact, classifyError, SCHED } from "./audiosched.js";
@@ -578,7 +579,9 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
   };
   /* v4.07 · english: "suspect": a piece is heard a second time only when its first text shows ≥ `suspectMin` of the signs of a doubtful hearing (a lonely «ال», English in Arabic letters) */
   const looksSuspect = (text) => { try { return suspectItems(text, { terms, kinds: ["lone_al", "ar_en_run"], maxItems: 50 }).length >= (d.suspectMin === undefined ? 2 : d.suspectMin); } catch (e) { return false; } };
-  const lateSecond = (twin, text, args) => (enMode === "suspect" && !twin && text && looksSuspect(text) ? startSecond(args) : twin);
+  /* the second hearing goes where the English is missing: a piece with (almost) no Latin word always, a piece already rich in English never */
+  const needsSecond = (text) => { const m = latinDensity(text); if (m.words >= 120 && m.density < 0.02) return true; return m.density < 0.1 && looksSuspect(text); };
+  const lateSecond = (twin, text, args) => (enMode === "suspect" && !twin && text && needsSecond(text) ? startSecond(args) : twin);
   /* the first transcript is ready → wait (a little) for the second, and take its English */
   const withEnglish = async (second, text, { sig, tag = "" } = {}) => {
     const keep = { text, edits: [] };
@@ -873,6 +876,13 @@ export async function transcribeAudio(file, { apiKey, signal, onStatus = () => {
 
   /* v4.09 · ON by default ("clinix:audio:offtopic" = "0" turns it off): classroom talk (taking names, «اطلع بره», a quarrel with a student, the platform and the exam dates) is not the lecture and is taken out HERE, after
      every other step, locally and in milliseconds (audiooffTopic.js).  Nothing is lost: `heard` keeps the first hearing, each removal is an entry of `edits` (why: "off-topic") and the student is told how many sentences went. */
+  /* the lecture is its own dictionary (audioself.js): after every request, over the WHOLE text, so a term heard in one piece restores it in all. "clinix:audio:self" = "0" turns it off */
+  let selfOff = false; try { selfOff = window.localStorage.getItem("clinix:audio:self") === "0"; } catch (e) { /* on */ }
+  if (d.checkOn && !selfOff && hasSpeech(text)) {
+    try { const r = restoreFromSelf(text, { terms }); if (r.edits.length) { text = r.text; edits = edits.concat(r.edits); } d.log("audio-self", { n: r.edits.length }); }
+    catch (e) { d.log("audio-self", { failed: String((e && e.message) || e).slice(0, 80) }); }
+  }
+
   let offTopic = null;
   if ((d.offTopic === undefined ? offTopicOn() : d.offTopic) && hasSpeech(text)) {
     try {

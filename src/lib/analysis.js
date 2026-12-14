@@ -47,7 +47,7 @@ import { auditCitations, annotateCitations } from "./citation-audit.js";
 import { getContractResult, putContractResult, contractKey } from "./contract-cache.js";
 import { selectAnchors, formatAnchors, formatAnchorReferences } from "./clinical-anchors.js";
 import { auditReasoningTraps, formatReasoningTraps } from "./reasoning-traps.js";
-import { sourceParts, sourceNote, itemsFromSaved } from "./docs.js";
+import { sourceParts, audioAnalysisNote, sourceNote, itemsFromSaved } from "./docs.js";
 import { createFileCache, looksLikeFileError } from "./gfiles.js";
 import { stageOf, summarize } from "./latency.js";
 import { isSmallKey, orderForTask } from "./quota.js";
@@ -89,7 +89,7 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
   let mode = MODES[modeId] || MODES.balanced;                 // the mode the student picked (balanced / deep)
   let wordsCap = L ? { a: Math.round(mode.write.words.a * 1.7), b: Math.round(mode.write.words.b * 1.4) } : mode.write.words;
   const lists = getModelLists(apiKey);
-  const src = sourceParts(doc, dataUrl);       // the screenshot, the PDF or the text document
+  const src = [...audioAnalysisNote(doc), ...sourceParts(doc, dataUrl)];       // the screenshot, the PDF or the text document
   const note = sourceNote(doc, extra, kind);   // "" for a plain screenshot
   const live = {};
 

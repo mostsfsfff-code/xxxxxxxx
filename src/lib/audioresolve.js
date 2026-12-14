@@ -92,6 +92,22 @@ export function parseResolve(raw) {
 const one = (s) => String(s || "").replace(/\s+/g, " ").trim();
 const prefixText = (p, en) => (p ? (p === "و" || p === "ف" ? `${p} ${en}` : `${p}ـ ${en}`) : en);
 
+/* the right words are often a few numbers away: the SAME length, the same guards, a stricter sound (≥ 0.8), and only one best place */
+function relocate(p, a, b, en) {
+  let best = null, tie = false;
+  for (let d = -4; d <= 4; d++) {
+    const x = a + d, y = b + d;
+    if (!d || x < 1 || y > p.tokens.length || p.tokens[x - 1].sid !== p.tokens[y - 1].sid) continue;
+    const ta = p.tokens[x - 1], tb = p.tokens[y - 1], slice = p.src.slice(ta.start, tb.end);
+    if (/[A-Za-z]/.test(slice) || p.tokens.slice(x - 1, y).some((t) => isOrdinaryArabic(t.text)) || refusal(slice, en)) continue;
+    const s = splitPrefix(slice, en).sim;
+    if (s < 0.8) continue;
+    if (!best || s > best.s) { best = { s, start: ta.start, end: tb.end, from: slice, to: prefixText(splitPrefix(slice, en).p, en), n: y - x + 1 }; tie = false; }
+    else if (s === best.s) tie = true;
+  }
+  return tie ? null : best;
+}
+
 /* → { text, edits: [{from,to,why:"english-resolved"}], removed: [{text,words}], rejected: {reason:n} } */
 export function applyResolve(p, answer, { terms = [], share = RESOLVE.englishShare, floor = RESOLVE.englishFloor, offShare = RESOLVE.offShare } = {}) {
   const rejected = {}, no = (r) => { rejected[r] = (rejected[r] || 0) + 1; };
@@ -110,10 +126,14 @@ export function applyResolve(p, answer, { terms = [], share = RESOLVE.englishSha
     const ordinary = ids.map((k) => isOrdinaryArabic(p.tokens[k - 1].text));
     if (ordinary.every(Boolean)) {                                                            // only ordinary Arabic: English only when an English word stands right next to it
       const before = src.slice(Math.max(0, ta.start - 40), ta.start), after = src.slice(tb.end, tb.end + 40);
-      if (!(/[A-Za-z]{3,}[\s\u0640]*(?:[\u0621-\u064A]{1,3}[\s\u0640]+){0,1}$/.test(before) || /^[\s\u0640]*(?:[\u0621-\u064A]{1,3}[\s\u0640]+){0,2}[A-Za-z]{3,}/.test(after))) { no("ordinary-word"); continue; }
+      if (!(/[A-Za-z]{3,}[\s\u0640]*(?:[\u0621-\u064A]{1,3}[\s\u0640]+){0,1}$/.test(before) || /^[\s\u0640]*(?:[\u0621-\u064A]{1,3}[\s\u0640]+){0,2}[A-Za-z]{3,}/.test(after))) { const m = relocate(p, a, b, en); if (m) { found.push(m); no("relocated"); } else no("ordinary-word"); continue; }
     }
     const why = refusal(slice, en, { arabicLetters: ordinary.some(Boolean) });             // not ordinary by the corpus → ق ع ح خ prove nothing («بيتنق» = pitting)
-    if (why) { no(why); continue; }
+    if (why) {
+      const moved = why === "sounds-different" ? relocate(p, a, b, en) : null;              // the model miscounted by a few words
+      if (moved) { found.push(moved); no("relocated"); } else no(why);
+      continue;
+    }
     found.push({ start: ta.start, end: tb.end, from: slice, to: prefixText(splitPrefix(slice, en).p, en), n: b - a + 1 });
   }
   const arTokens = p.tokens.length, limit = Math.max(floor, Math.round(arTokens * share));

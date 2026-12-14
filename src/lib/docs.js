@@ -331,7 +331,12 @@ export function itemsFromSaved(imageUrl, doc) {
 export function audioAnalysisNote(doc) {
   const names = ((doc && doc.items) || []).filter((it) => it.audio).map((it) => `"${String(it.name || "").replace(/"/g, "'")}"`);
   if (!names.length) return [];
-  return [{ text: `SPEECH TRANSCRIPT: ${names.join(", ")} was transcribed automatically, so some spoken English words appear phonetically in Arabic letters or slightly misheard. Where you use one, identify it by sound and sentence context and write the correct English word (سكليروسيس → sclerosis). Real Arabic stays Arabic; never change a number, dose or negation; if unsure, keep it as written rather than guess. Do this silently: no list of corrections, no rewritten transcript.` }];
+  return [{ text: `SPEECH TRANSCRIPT: ${names.join(", ")} was transcribed automatically, so some spoken English words appear phonetically in Arabic letters or slightly misheard. Where you use one, identify it by sound and sentence context and write the correct English word (سكليروسيس → sclerosis). Real Arabic stays Arabic; never change a number, dose or negation; if unsure, keep it as written rather than guess. Do this silently: no list of corrections, no rewritten transcript.
+There may be no slides, so also:
+1. NAMES (scholars, theories, years): the transcript often mishears them. Write the correct name only if you are sure from the statement it belongs to, followed once by (كما سُمع: …). If not sure, keep it as heard and mark it (اسم غير مؤكد من التسجيل). Never invent a name or a year.
+2. DEFINITIONS: give every definition the lecturer dictates with ALL its parts, including parts written in Arabic letters or broken by interruptions. Check each one to its end before moving on.
+3. EXAMPLES: keep each of the lecturer's examples under the concept the lecturer gave it for. Label an example of your own «مثال توضيحي من عندي».
+4. OFFICIAL DEFINITIONS (e.g. WHO): if you are sure the official wording differs from what was said, keep the lecturer's wording and add one line: «النص الرسمي: …» naming the difference.` }];
 }
 
 export function sourceParts(doc, dataUrl) {

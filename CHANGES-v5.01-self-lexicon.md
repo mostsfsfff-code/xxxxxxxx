@@ -18,3 +18,6 @@ The v5.02 note now goes with the ANALYSIS of transcribed audio only (not chat, e
 
 ## v5.04
 The analysis note now covers video transcripts too (every item with `audio: true`).
+
+## v5.05
+Audio/video analysis note: four rules for misheard names, complete definitions, lecturer vs own examples, official wording. No extra request; a few more tokens. NOT measured on the real model.

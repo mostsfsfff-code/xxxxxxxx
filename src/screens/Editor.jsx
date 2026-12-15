@@ -621,6 +621,8 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
   const slow = ["ocr", "words", "reason"].map((k) => ({ k, lat: timing[k] && timing[k].lat })).filter((x) => x.lat && x.lat.totalMs >= 15000).sort((a, b) => b.lat.totalMs - a.lat.totalMs)[0];
   const qNote = quotaNote(apiKey);          // v3.33: which models finished their free daily quota and when they come back (empty when everything is fine)
   const latLine = slow ? `أبطأ مرحلة (${STAGE_AR[slow.k]}): ${describeLat(slow.lat)}` : "";
+  const pf = isLesson && timing.reason && timing.reason.proof;
+  const proofLine = pf ? (pf.ran >= pf.of ? `تدقيق علمي آلي: اكتمل${pf.notes ? ` · ${pf.notes} تنبيه داخل الشرح` : " · مفيش تنبيهات"} (مراجعة آلية، مش بديل للمصدر)` : `⚠ التدقيق العلمي الآلي ما اكتملش (${pf.ran}/${pf.of}) — راجع الشرح مع مصدرك`) : "";
   const errCount = Object.values(status).filter((s) => s === "error").length;
 
   /* link chips inside this question: tell the App which question the student is leaving (the saved id, even before the URL knows it) */
@@ -737,6 +739,7 @@ export default function Editor({ initial, history, kind: kindProp, boot, apiKey,
                 {errCount ? "خلص، بس جزء فيه مشكلة (تحت)" : lastRun.stopped ? "اتوقف التحليل قبل ما يخلص" : `خلص التحليل في ${lastRun.sec} ث`}
                 {usedModels && <small>{usedModels}</small>}
                 {timingLine && <small style={{ width: "100%", marginInlineStart: 0, direction: "rtl", textAlign: "start", opacity: .85 }}>⏱ {timingLine}</small>}
+                {proofLine && <small style={{ width: "100%", marginInlineStart: 0, direction: "rtl", textAlign: "start", opacity: .85 }}>🔬 {proofLine}</small>}
                 {latLine && <small style={{ width: "100%", marginInlineStart: 0, direction: "rtl", textAlign: "start", opacity: .85 }}>🔎 {latLine}</small>}
                 {qNote && <small style={{ width: "100%", marginInlineStart: 0, direction: "rtl", textAlign: "start", opacity: .85 }}>⏳ {qNote}</small>}
               </div>

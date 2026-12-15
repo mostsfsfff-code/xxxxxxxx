@@ -88,7 +88,20 @@ export function chunkForProof(text) {
    so a wrong «correction» can never silently replace what the lecture said. */
 export const MED_ADD = `
 
-SECOND JOB, separate from "fixes" (English and numbers included): check the medical and scientific content, even when the text faithfully repeats a lecturer or a source. Look for: a reversed direction (increase/decrease, absorption/excretion), a wrong translation of a term, a false "all/none" generalisation, a wrong dose, value or mechanism, and a clinical action that would be unsafe or ineffective. Add to the same JSON: "med":[{"at":"3 to 10 consecutive words copied EXACTLY from the wrong line","right":"the correct fact in one short Arabic sentence, English terms in English"}]. Only errors you are sure of by established science; a simplification is not an error. None → "med":[].`;
+SECOND JOB, separate from "fixes" (English and numbers included): check the medical and scientific content, even when the text faithfully repeats a lecturer or a source. Look for: a reversed direction (increase/decrease, absorption/excretion), a wrong translation of a term, a false "all/none" generalisation, a wrong or imprecise definition, an English term or phrase written wrongly (give the correct form), a wrong dose, value or mechanism, a percentage, ratio or sum that disagrees with the values in the same text (recompute it), and a clinical action that would be unsafe or ineffective. Add to the same JSON: "med":[{"at":"3 to 10 consecutive words copied EXACTLY from the wrong line","right":"the correct fact in one short Arabic sentence, English terms in English"}]. Only errors you are sure of by established science; a simplification is not an error. None → "med":[].`;
+
+/* v5.12 · the second reader also holds the LECTURE (input tokens only: same request, same time cap). It can now see what the sheet changed, misstated or dropped. */
+export const SRC_CAP = 24000;
+export const MED_SRC = `
+
+The LECTURE TRANSCRIPT comes first, as reference (never rewrite it). With the same "med" key also report any line of the TEXT that contradicts or misstates what the lecture says: a number, a direction, a definition, an example given to a different concept. The transcript itself can be garbled or wrong: when it disagrees with established science, judge by science and say what the lecturer said.`;
+export const MED_REF = `
+
+REFERENCE EXTRACTS (official US label, NLM MedlinePlus, Europe PMC, Wikipedia) follow the transcript. They are a sanity check, never a source for the sheet. Report with "med" only a clear scientific conflict between the TEXT and an extract, and start "right" with «المرجع (name of the source):» then what the reference says. A US label may differ from local practice; a missing topic proves nothing.`;
+export function proofParts(source, chunk, refs) {
+  const s = String(source || "").trim().slice(0, SRC_CAP), r = String(refs || "").trim();
+  return [...(s ? [{ text: `LECTURE TRANSCRIPT:\n${s}` }] : []), ...(r ? [{ text: `REFERENCE EXTRACTS:\n${r}` }] : []), { text: chunk }];
+}
 
 export function parseMed(raw) {
   const s = String(raw || "").replace(/```[a-z]*\n?|```/gi, "");

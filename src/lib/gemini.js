@@ -44,7 +44,7 @@ import { MODELS, ALLOWED_MODELS, assertModel, clampLevel, clampBudget, isLessonT
 import { HEDGING, MODEL_FAST, MODEL_PRO, GATEWAY_URL, GATEWAY_TOKEN, API_BASE_URL, NET, PAID, cap, SERVICE_TIER } from "./config.js";
 import { tierOf, taskClass, mediaOf, estimateTokens, tierStages, planLanes, hedgeDelayMs, nextReadyIn, readyLanes, begin as laneBegin, noteOk, noteBusy, noteDead, noteTooBig, noteSlow, clearDead as clearDeadLanes, clearCool as clearCoolLanes, coolFor, setBias, isDead, isCooling, noteDistress, isDistressStatus, pickable } from "./router.js";
 import { makeGuard, REWRITE_AT, allowRetry, PROOF_TASK } from "./guard.js";
-import { proofOn, allowProof, shouldProof, chunkForProof, parseProof, applyProof, MED_ADD, parseMed, annotateMed, PROOF_SYSTEM, PROOF_MS, smallKeyGate, proofBusy, proofStart, proofEnd, foldClaims, parseVerdicts, claimsGrounding } from "./proof.js";
+import { proofOn, allowProof, shouldProof, chunkForProof, parseProof, applyProof, MED_ADD, MED_SRC, MED_REF, proofParts, parseMed, annotateMed, PROOF_SYSTEM, PROOF_MS, smallKeyGate, proofBusy, proofStart, proofEnd, foldClaims, parseVerdicts, claimsGrounding } from "./proof.js";
 import { readSources } from "./sources.js";
 import {
   PROVIDERS, getExtKeys, getExtLanes, refreshLanes, markExtDead, getEngineMode, answerBudget, buildBody,
@@ -875,11 +875,15 @@ async function proofread(text, args) {
     const timer = setTimeout(stop, PROOF_MS);
     try {
       const grounded = claimsGrounding() && claimList.length > 0;
-      const results = await Promise.all(chunks.map((c, i) => {
+      const results = await Promise.all(chunks.map(async (c, i) => {
         const med = /^lesson/.test(String(args.task || ""));
-        const sys = (i === 0 ? system : PROOF_SYSTEM) + (med ? MED_ADD : "");
+        const withSrc = med && !!args.proofSource;
+        const early = withSrc && args.proofRefsP ? await Promise.race([args.proofRefsP, new Promise((r) => setTimeout(() => r(""), 300))]).catch(() => "") : "";
+        const late = withSrc && args.proofRefsFor ? await args.proofRefsFor(text).catch(() => "") : "";      // generic names the writer put beside brand names (≤ 1.5 s, only when there are any)
+        const refs = `${early || ""}\n${late || ""}`.trim();      // fetched while the sheet was being written: normally ready, never waited for
+        const sys = (i === 0 ? system : PROOF_SYSTEM) + (med ? MED_ADD : "") + (withSrc ? MED_SRC : "") + (refs ? MED_REF : "");
         return runTaskInner({
-          apiKey: args.apiKey, task: "words:proof", signal: ctl.signal, models, system: sys, noSearchSystem: sys, search: grounded && i === 0, parts: [{ text: c }],
+          apiKey: args.apiKey, task: "words:proof", signal: ctl.signal, models, system: sys, noSearchSystem: sys, search: grounded && i === 0, parts: withSrc ? proofParts(args.proofSource, c, refs) : [{ text: c }],
           spec: { levels: ["medium"], budget: 1024 }, maxOut: med ? 1200 : 700, hedgeMs: 3500, firstMs: 3500, idleMs: 3000,
         }, { task: "words:proof", t0: Date.now(), slept: 0, attempts: [], hedges: 0 })
           .then((r) => ({ med: med ? parseMed(r && r.text) : [], fixes: parseProof(r && r.text), verdicts: i === 0 ? parseVerdicts(r && r.text) : [], links: i === 0 && r && r.grounding ? readSources(r.grounding).links : [] })).catch(() => ({ med: [], fixes: [], verdicts: [], links: [] }));

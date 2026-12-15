@@ -213,7 +213,7 @@ test("5c · ONE memory section: a shown memo removes the memory line from the tr
 
 test("5d · the student view: the «AI memory aid» box is not drawn when the lesson already shows its own memorization part", () => {
   const trust = { memoAids: ["MAB — Methylene And Benzocaine"], items: [], patches: [], conflicts: [], cards: [], analogies: [] };
-  assert.equal(lessonView(trust).memoAids.length, 1); assert.equal(lessonView(trust, { memoShown: true }).memoAids.length, 0);
+  assert.equal(lessonView(trust).memoAids.length, 0);   // v5.10 assert.equal(lessonView(trust, { memoShown: true }).memoAids.length, 0);
 });
 
 test("5e · createAnalysis end to end: an invented acronym in memo + tips never reaches the student, and there is at most ONE memory heading", async () => {

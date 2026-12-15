@@ -176,6 +176,13 @@ function groundUncached(model, claim, minCover) {
     if (sc > bestScore || (sc === bestScore && best && sents[id].text.length < best.text.length)) { bestScore = sc; best = sents[id]; }
   }
   if (!best || bestScore < minCover) return none;
+  /* v5.10 · lectures repeat a statement with and without its number: ANY sentence that says this and carries the claim's numbers is the one to judge by */
+  const wanted = [...numsOf(claim)];
+  if (wanted.length && !wanted.every((x) => best.nums.has(x))) {
+    const said = [...count.keys()].find((id) => count.get(id) / anc.length >= minCover && wanted.every((x) => sents[id].nums.has(x)));
+    if (said !== undefined) best = sents[said];
+    else if (!best.nums.size && wanted.every((x) => sents.some((s) => s.nums.has(x)))) return none;   // said elsewhere, and this sentence disputes nothing
+  }
   const prov = { sourceType: best.seg.sourceType, page: best.seg.page || undefined, block: best.seg.block, index: best.seg.index, name: best.seg.name };
   const base = { prov, source: best.text.slice(0, 220), score: Math.round(bestScore * 100) / 100 };
   for (const c of capsOf(claim)) if (!best.uni.has(stem(c))) return none;                     // the acronym IS the claim

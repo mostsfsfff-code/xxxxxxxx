@@ -10,3 +10,16 @@ test("a scientific note lands beside every copy of the wrong line and keeps the 
   assert.equal(annotateMed('{"a":"increase calcium excretion"}', notes).noted, 0);
   assert.deepEqual(parseMed("no json"), []);
 });
+
+test("the second reader is asked about wrong English and imprecise definitions too", async () => {
+  const { MED_ADD } = await import("../src/lib/proof.js");
+  assert.match(MED_ADD, /imprecise definition/); assert.match(MED_ADD, /written wrongly/); assert.match(MED_ADD, /percentage, ratio or sum/);
+});
+
+test("the second reader gets the lecture first, capped, and only when there is one", async () => {
+  const { proofParts, SRC_CAP, MED_SRC } = await import("../src/lib/proof.js");
+  assert.deepEqual(proofParts("", "text"), [{ text: "text" }]); assert.equal(proofParts("a", "t", "ref").length, 3);
+  const p = proofParts("س".repeat(SRC_CAP + 500), "text");
+  assert.equal(p.length, 2); assert.ok(p[0].text.startsWith("LECTURE TRANSCRIPT:") && p[0].text.length < SRC_CAP + 40); assert.equal(p[1].text, "text");
+  assert.match(MED_SRC, /contradicts or misstates what the lecture says/);
+});

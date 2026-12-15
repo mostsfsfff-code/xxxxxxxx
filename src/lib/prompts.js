@@ -316,7 +316,6 @@ ${H.vary}
 
 TRICKS:
 - 2 to 4 bullets, each like "**Trap name:** short explanation" — tricky keywords, tempting distractors, look-alike words, common student mistakes. Trap names are in English.
-- The last line: "💡 " followed by one short memory tip in English (a standard mnemonic or a rhyme; never an invented acronym; omit the line if none fits) with its Arabic translation in simple words (drug and medical names stay in English letters).
 ` : ""}
 Length: aim for about ${part === "main" ? Math.round(words * 0.72) : part === "traps" ? Math.round(words * 0.3) : words} words in total — as deep as the quality bar requires, never padded.
 ${styleTail(chips, extra, profile)}${linkBlock(history, "question", extra)}Start directly with ===EXPLANATION===.`,
@@ -395,7 +394,6 @@ ${H.memo}
 
 TRICKS:
 - 2 to 4 bullets, each like "**Trap name:** short explanation" — tricky keywords, tempting distractors, look-alike words, common student mistakes. Trap names are in English.
-- The last line: "💡 " followed by one short memory tip in English (a standard mnemonic or a rhyme; never an invented acronym; omit the line if none fits) with its Arabic translation in simple words (drug and medical names stay in English letters).
 
 ${compact ? COMPACT_BLOCK : ""}
 Length: aim for about ${words} words in total — as deep as the quality bar requires, never padded.
@@ -415,7 +413,7 @@ const STUDY_BAR = `STUDY BAR — each section has ONE job and never copies anoth
 • Explained from zero = understanding: the mechanism, cause → effect and the logical order of the topic; never a glossary that the checklist repeats.
 • Must memorize = a high-yield cheat sheet: only the 10 to 15 facts most likely tested (numbers, ratios, classifications, first / last steps), ONE terse line each; never paste a sentence of the explanation.
 • The material may be a lecture transcript: drop the speaker's asides, jokes, administrative remarks and local non-scientific names (not a sentence with a term, number or mechanism), above all in the exam and traps.
-• A source can be wrong: where you are sure (direction, term, generalisation), teach the correct fact and say what it said.
+• A source can be wrong: where you are sure (direction, term, generalisation, a % its own numbers contradict), teach the correct fact and say what it said.
 • No persona: begin with the science. No greeting, no role-play, no specialty that the material or the student profile does not state.
 • Fidelity: keep exact facts, units and numbers; never invent doses, ranges, findings or citations; keep facts apart from inferences.
 • Every line adds what the student lacks (definition, mechanism, rule, comparison, memory hook); delete a line that only restates the material.`;
@@ -524,7 +522,6 @@ ${H.must}
 
 TRICKS:
 - 3 to 5 bullets, each like "**Trap name:** short explanation" — look-alike terms, tempting wrong choices, common student mistakes, exceptions. Trap names are in English.
-- The last line: "💡 " followed by one short memory tip in English (a standard mnemonic or a rhyme; never an invented acronym; omit the line if none fits) with its Arabic translation in simple words (drug and medical names stay in English letters).
 ` : ""}
 Length: aim for about ${part === "main" ? Math.round(words * 0.72) : part === "traps" ? Math.round(words * 0.3) : words} words in total — as deep as the quality bar requires, never padded.
 ${styleTail(chips, extra, profile)}${linkBlock(history, "material", extra)}${ARABIC_RULE}Start directly with ===EXPLANATION===.`,
@@ -569,7 +566,6 @@ ${H.memo}
 
 TRICKS:
 - 3 to 5 bullets, each like "**Trap name:** short explanation" — look-alike terms, tempting wrong choices, common student mistakes, exceptions. Trap names are in English.
-- The last line: "💡 " followed by one short memory tip in English (a standard mnemonic or a rhyme; never an invented acronym; omit the line if none fits) with its Arabic translation in simple words (drug and medical names stay in English letters).
 
 Length: aim for about ${words} words in total — as deep as the quality bar requires, never padded. Skip nothing important, but never pad.
 ${styleTail(chips, extra, profile)}${linkBlock(history, "material", extra)}${ARABIC_RULE}Start directly with ===EXPLANATION===.`,
@@ -777,7 +773,6 @@ ${H.memo}
 > 3 to 5 short English sentences that sum up the key rules (one per line, each starting with "> "), each followed by its translation on the next line (a normal line, no marker).
 ===TRICKS===
 - 3 to 5 bullets, each like "**Trap name:** short explanation" — look-alike terms, tempting wrong choices, common student mistakes, exceptions. Trap names are in English.
-- The last line: "💡 " followed by one short memory tip in English (a standard mnemonic or a rhyme; never an invented acronym; omit the line if none fits) with its Arabic translation in simple words (drug and medical names stay in English letters).
 
 Length: aim for about ${words} words in total — as deep as the quality bar requires, never padded.
 ${styleTail(chips, extra, profile)}${linkBlock(history, "material", extra)}${ARABIC_RULE}Start directly with ===EXAM===.`,

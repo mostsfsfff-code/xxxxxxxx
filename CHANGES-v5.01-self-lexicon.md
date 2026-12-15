@@ -35,3 +35,18 @@ Release gate: run lectures from several subjects with planted errors; count caug
 
 ## v5.09
 Invented analogies removed: the study prompts no longer ask for them (lessons and questions) and the analogy box is not shown. Comparisons the lecturer said stay part of the source. A model can still write one against the instruction inside a sentence. Memory aids are unchanged.
+
+## v5.10
+Memory tips removed (prompt line and box). The omission section now lists only missing numbers. «differs from your source (number)»: any sentence saying the same thing with the number counts. Scientific check and study rule also look for a % or sum that contradicts its own numbers. The last one is an instruction, NOT measured.
+
+## v5.11
+Editor shows whether the second reader (spelling + science) ran on a lesson, and how many notes it left. It is also asked about imprecise definitions and wrongly written English. Instruction-level, NOT measured on the real model.
+
+## v5.12
+The second reader (same request, same 4.5 s cap) now receives the lecture transcript (first 24,000 characters) and reports sheet lines that contradict or misstate it. Cost: input tokens only, up to ~8k per proof chunk, up to 3 chunks. NOT measured on the real model; if the 4.5 s cap is hit more often the editor shows the proof as incomplete.
+
+## v5.13
+`medknowledge.js`: router to RxNorm / OpenFDA / MedlinePlus / Europe PMC / Wikipedia (no keys, 2 s, parallel, cached). In lesson modes the extracts are fetched while the sheet is written and handed to the second reader as a sanity check (never written into the sheet). `numberguard.js`: a number with no origin in the lecture (or derivable from it) is flagged. NOT done: free-question / topic-without-source RAG, ClinicalTrials, a separate alert box, brand-name to generic mapping. Real endpoints (CORS) NOT verified from here.
+
+## v5.14
+Free questions (chat) and requests with no lecture: official extracts are fetched first (up to 2 s, whatever has arrived is used) and the answer is asked to rest on them and name the source. Drug brand → generic-in-parentheses rule goes as a small side note (all analysis modes and chat), because the study prompts are at their token ceiling. Lecture mode: generics found in the sheet are looked up before the second reader (up to 1.5 s, only when there are any). Entities need Latin letters: an Arabic-only drug name is not looked up. Real endpoints (CORS) still NOT verified from here.

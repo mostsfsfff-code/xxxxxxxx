@@ -47,7 +47,9 @@ import { auditCitations, annotateCitations } from "./citation-audit.js";
 import { getContractResult, putContractResult, contractKey } from "./contract-cache.js";
 import { selectAnchors, formatAnchors, formatAnchorReferences } from "./clinical-anchors.js";
 import { auditReasoningTraps, formatReasoningTraps } from "./reasoning-traps.js";
-import { missedFromLecture } from "./lecturegaps.js";
+import { missedNumbers } from "./lecturegaps.js";
+import { referenceFor, referenceText, RAG_NOTE, DRUG_NOTE } from "./medknowledge.js";
+import { flagUnsourced } from "./numberguard.js";
 import { sourceParts, audioAnalysisNote, sourceNote, itemsFromSaved } from "./docs.js";
 import { createFileCache, looksLikeFileError } from "./gfiles.js";
 import { stageOf, summarize } from "./latency.js";
@@ -90,7 +92,12 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
   let mode = MODES[modeId] || MODES.balanced;                 // the mode the student picked (balanced / deep)
   let wordsCap = L ? { a: Math.round(mode.write.words.a * 1.7), b: Math.round(mode.write.words.b * 1.4) } : mode.write.words;
   const lists = getModelLists(apiKey);
-  const src = [...audioAnalysisNote(doc), ...sourceParts(doc, dataUrl)];       // the screenshot, the PDF or the text document
+  const src = [...audioAnalysisNote(doc), { text: DRUG_NOTE }, ...sourceParts(doc, dataUrl)];
+  /* v5.14 · a request with NO lecture to check against: official extracts first (≤ 2 s), then the writer answers from them and names the source */
+  const askText = (!((doc && doc.items) || []).some((it) => it.audio) ? ((doc && doc.items) || []).map((it) => it.text || "").join("\n") : "").slice(0, 4000);
+  const ragP = askText ? referenceFor(askText, { short: true, deadlineMs: 2000 }).then((xs) => (xs.length ? [{ text: `${RAG_NOTE}\n${referenceText(xs)}` }] : [])).catch(() => []) : Promise.resolve([]);
+  let refsP = null;      // v5.13: reference extracts are fetched in parallel with the writing
+  const lectureText = ((doc && doc.items) || []).filter((it) => it.audio).map((it) => it.text || "").join("\n");      // v5.12: what the second reader checks the sheet against       // the screenshot, the PDF or the text document
   const note = sourceNote(doc, extra, kind);   // "" for a plain screenshot
   const live = {};
 
@@ -312,8 +319,9 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
       if (qualitySection && !safetyAudit.conflicts.length && !calculationSynthesisBlocked) ex = `${ex}\n\n${qualitySection}`;
       /* v5.08 · a transcribed lecture: show, in its own words, what the sheet left out */
       const heard = L ? ((doc && doc.items) || []).filter((it) => it.audio).map((it) => it.text).join("\n") : "";
-      const lost = heard ? missedFromLecture(heard, `${ex}\n${cleanTricks}`) : [];
-      if (lost.length) ex = `${ex}\n\n## 📎 ${has(chips, "en") ? "Said in the lecture, missing above" : "اتقال في المحاضرة ومش موجود فوق"}\n${lost.map((g) => `- ${g}`).join("\n")}`;
+      const lost = heard ? missedNumbers(heard, `${ex}\n${cleanTricks}`) : [];
+      if (lost.length) ex = `${ex}\n\n## 📎 ${has(chips, "en") ? "Numbers said in the lecture, not above" : "أرقام قالها المحاضر ومش في الشرح"}\n${lost.map((g) => `- ${g}`).join("\n")}`;
+      if (lectureText && L) { const g = flagUnsourced(ex, lectureText); ex = g.text; }      // v5.13: a number with no origin in the lecture is flagged, never silently kept
       /* v3.68 · reasoning-pattern advisories (confounded negative used to exclude, artifact asserted as fact, single-cause forcing, unsupported cut-off, invented counterfactual) */
       try {
         const srcAll = mergeOriginalSourceText(ocrText, sample());
@@ -380,7 +388,13 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
      summarised (latency.js) and travel with the "done" message as `lat`, so the screen can say "ضاع 310ث في 503×2" instead of just "409ث". */
   let reports = [];
   const _onDone = onDone;
-  onDone = (name, m) => { const sum = summarize(reports.filter((r) => stageOf(r.task) === name)); _onDone(name, sum ? { ...m, lat: sum } : m); };
+  onDone = (name, m) => {
+    const mine = reports.filter((r) => stageOf(r.task) === name), sum = summarize(mine);
+    /* v5.11 · did the second reader (spelling + science) really run on the study text? The student is told, never left to assume */
+    const study = mine.filter((r) => /^lesson/.test(r.task || ""));
+    const proof = study.length ? { of: study.length, ran: study.filter((r) => r.guard && r.guard.proofRan).length, notes: study.reduce((n, r) => n + ((r.guard && r.guard.med) || 0), 0) } : null;
+    _onDone(name, { ...m, ...(sum ? { lat: sum } : {}), ...(proof ? { proof } : {}) });
+  };
 
   const fastFirst = [...lists.fast, ...lists.pro];
   const proFirst = [...lists.pro, ...lists.fast];
@@ -405,7 +419,7 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
       ? `${system}\n\nSEARCH LIMITATION: live medical search was unavailable or not completed for this response. Do not imply current guideline or source verification; clearly identify time-sensitive claims that still need checking.`
       : undefined;
     const call = async (useFiles) => {
-      const all = [...src, { text: note + prompt.user }];
+      const all = [...src, ...(await ragP), { text: note + prompt.user }];
       return runTask({
         apiKey, task, proof: !/^lessonC/.test(task),
         /* v3.35: reading the question text off the screenshot and listing its words are easy jobs: the WEAKEST model first (Flash-Lite), the middle one next and the
@@ -419,6 +433,9 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
         maxOut: cfg.maxOut, firstMs: cfg.firstMs, idleMs: cfg.idleMs,
         signal, onText, onReport: (t) => reports.push(t),
         claimsFor: /^lesson/.test(task) ? claimsFor : undefined,
+        proofSource: /^lesson/.test(task) && lectureText ? lectureText : undefined,
+        proofRefsFor: /^lesson/.test(task) && lectureText ? (t) => referenceFor(t, { generics: true, deadlineMs: 1500 }).then(referenceText) : undefined,
+        proofRefsP: /^lesson/.test(task) && lectureText ? (refsP || (refsP = referenceFor(lectureText).then(referenceText).catch(() => ""))) : undefined,
         onNotice: onNotice ? (x) => onNotice(/^(solve|lesson)/.test(task) ? "reason" : task, x) : undefined,   // "Google is busy, trying again (n of 3)" → a calm note, not an error
       });
     };
@@ -932,7 +949,7 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
   /* ── v3.84 · reason, ONE REQUEST (default for questions) ──
        one streaming request → answer letter + one-line reason first (shown as «preliminary» while the rest streams) → the lesson parts → the same trust pass as before.
        Deterministic checks run in code; a contradiction costs at most ONE extra request (the stronger model), or shows the «راجع» badge when that is not possible. */
-  function runReasonOne() {
+  async function runReasonOne() {
     live.reason?.abort();
     const ctrl = new AbortController();
     live.reason = ctrl;
@@ -949,7 +966,7 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
     const tier = questionNeedsTranscript && !srcText.trim() ? "hard" : rating.tier;
     const words = Math.min(wordsCap.b, Math.round(TIER_WORDS[tier] * (deepMode ? 1.15 : 1)));
     const prompt = buildOneCallPrompt({ profile: prof(), history, extra, chips, words, tier, calculationHandoff: sourceCalculationHandoff(), glossary: glossaryBlock(matchTerms(srcText)) });
-    const parts = [...src, { text: note + prompt.user }];
+    const parts = [...src, ...(await ragP), { text: note + prompt.user }];
     const system = prompt.system + ARABIC_RULE;
     const draft = { letter: "", rationale: "", ar: "" };
     let over = false, chars = 0;

@@ -4,6 +4,7 @@
 
 import { CHIPS } from "./config.js";
 import { getModelLists, runTask } from "./gemini.js";
+import { referenceFor, referenceText, RAG_NOTE, DRUG_NOTE } from "./medknowledge.js";
 import { weakFirst } from "./router.js";
 import { sourceParts, sourceNote } from "./docs.js";
 import { ARABIC_RULE } from "./text.js";
@@ -175,6 +176,8 @@ export async function askChat({ apiKey, history, ctx, chipIds = [], attach = [],
     .join("\n\n");
   const userTurns = history.filter((m) => m.role === "user" && m.text);
   const lastText = (userTurns[userTurns.length - 1] || {}).text || "";
+  /* v5.14 · a free question: official extracts first (≤ 2 s) so the answer rests on them */
+  const ragParts = await referenceFor(lastText.slice(0, 1500), { short: true, deadlineMs: 2000 }).then((xs) => (xs.length ? [{ text: `${RAG_NOTE}\n${referenceText(xs)}` }] : [])).catch(() => []);
 
   /* what the student is asking about right now → which saved items to show the model in full */
   let lib = null;
@@ -223,7 +226,7 @@ export async function askChat({ apiKey, history, ctx, chipIds = [], attach = [],
     const srch = o && o.search !== undefined ? o.search : searchOn;      // the tiny outline request never searches
     const call = async (useFiles) => runTask({
       apiKey, models: p.models || models, task, system: sys,
-      parts: [...(useFiles ? await cache.swap(media, signal) : media), { text: usr }],
+      parts: [...(useFiles ? await cache.swap(media, signal) : media), { text: DRUG_NOTE }, ...ragParts, { text: usr }],
       spec, maxOut, firstMs: p.firstMs, idleMs: p.idleMs, signal, onText: cb, search: srch,
       /* v3.34: the same prompt minus the "search first" rule, used when the engine has to send the request without the search tool (gemini.js) */
       ...(srch ? { noSearchSystem: String(sys).split(SEARCH_RULE).join("") } : {}),

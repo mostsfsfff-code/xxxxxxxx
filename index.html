@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
   <head>
+    <!-- v5.16: warm the TLS connections of the reference sources so the first lookup is not a cold start (the 2 s budget) -->
+    <link rel="preconnect" href="https://api.fda.gov" crossorigin /><link rel="preconnect" href="https://rxnav.nlm.nih.gov" crossorigin /><link rel="preconnect" href="https://wsearch.nlm.nih.gov" crossorigin /><link rel="preconnect" href="https://www.ebi.ac.uk" crossorigin /><link rel="preconnect" href="https://en.wikipedia.org" crossorigin />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#F3F7FB" />

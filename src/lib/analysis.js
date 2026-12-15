@@ -95,8 +95,8 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
   const src = [...audioAnalysisNote(doc), { text: DRUG_NOTE }, ...sourceParts(doc, dataUrl)];
   /* v5.14 · a request with NO lecture to check against: official extracts first (≤ 2 s), then the writer answers from them and names the source */
   const askText = (!((doc && doc.items) || []).some((it) => it.audio) ? ((doc && doc.items) || []).map((it) => it.text || "").join("\n") : "").slice(0, 4000);
-  const refState = { xs: [], tried: 0 };
-  const ragP = askText ? referenceFor(askText, { short: true, deadlineMs: 2000 }).then((xs) => { refState.xs = xs; refState.tried = xs.tried || 0; return xs; }).then((xs) => (xs.length ? [{ text: `${RAG_NOTE}\n${referenceText(xs)}` }] : [])).catch(() => []) : Promise.resolve([]);
+  const refState = { xs: [], tried: 0, report: [] };
+  const ragP = askText ? referenceFor(askText, { short: true, deadlineMs: 2000 }).then((xs) => { refState.xs = xs; refState.tried = xs.tried || 0; refState.report = xs.report; return xs; }).then((xs) => (xs.length ? [{ text: `${RAG_NOTE}\n${referenceText(xs)}` }] : [])).catch(() => []) : Promise.resolve([]);
   let refsP = null;      // v5.13: reference extracts are fetched in parallel with the writing
   const lectureText = ((doc && doc.items) || []).filter((it) => it.audio).map((it) => it.text || "").join("\n");      // v5.12: what the second reader checks the sheet against       // the screenshot, the PDF or the text document
   const note = sourceNote(doc, extra, kind);   // "" for a plain screenshot
@@ -323,7 +323,7 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
       const lost = heard ? missedNumbers(heard, `${ex}\n${cleanTricks}`) : [];
       if (lost.length) ex = `${ex}\n\n## 📎 ${has(chips, "en") ? "Numbers said in the lecture, not above" : "أرقام قالها المحاضر ومش في الشرح"}\n${lost.map((g) => `- ${g}`).join("\n")}`;
       if (lectureText && L) { const g = flagUnsourced(ex, lectureText); ex = g.text; }
-      if (L) ex = `${ex}\n\n${sourcesLine(refState.xs, refState.tried)}`;      // v5.13: a number with no origin in the lecture is flagged, never silently kept
+      if (L) ex = `${ex}\n\n${sourcesLine(refState.xs, refState.tried, refState.report)}`;      // v5.13: a number with no origin in the lecture is flagged, never silently kept
       /* v3.68 · reasoning-pattern advisories (confounded negative used to exclude, artifact asserted as fact, single-cause forcing, unsupported cut-off, invented counterfactual) */
       try {
         const srcAll = mergeOriginalSourceText(ocrText, sample());
@@ -437,7 +437,7 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
         claimsFor: /^lesson/.test(task) ? claimsFor : undefined,
         proofSource: /^lesson/.test(task) && lectureText ? lectureText : undefined,
         proofRefsFor: /^lesson/.test(task) && lectureText ? (t) => referenceFor(t, { generics: true, deadlineMs: 1500 }).then(referenceText) : undefined,
-        proofRefsP: /^lesson/.test(task) && lectureText ? (refsP || (refsP = referenceFor(lectureText).then((xs) => { refState.xs = xs; refState.tried = xs.tried || 0; return referenceText(xs); }).catch(() => ""))) : undefined,
+        proofRefsP: /^lesson/.test(task) && lectureText ? (refsP || (refsP = referenceFor(lectureText).then((xs) => { refState.xs = xs; refState.tried = xs.tried || 0; refState.report = xs.report; return referenceText(xs); }).catch(() => ""))) : undefined,
         onNotice: onNotice ? (x) => onNotice(/^(solve|lesson)/.test(task) ? "reason" : task, x) : undefined,   // "Google is busy, trying again (n of 3)" → a calm note, not an error
       });
     };
@@ -1009,7 +1009,7 @@ export function createAnalysis({ kind = "question", intent: intentArg, history, 
       takeBrief({ text: brief });                                                     // the same assessment / banner the old solve stage produced
       if (review && assess) { assess.concerns = [...(assess.concerns || []), reviewConcern]; assess.flags = [...(assess.flags || []), { code: reviewConcern.code, msg: reviewConcern.en }]; }
       const note2 = res.partial ? "\n\n## ⚠️ الإجابة غير مكتملة\nتعذر إكمال جزء من التحليل بسبب خطأ أثناء التوليد. لا تعتمد هذا النص كإجابة نهائية؛ أعد المحاولة أو استخدم مصدرًا موثوقًا/مراجعًا مختصًا." : "";
-      onUpdate("reason", { explanation: explanation + note2 + `\n\n${sourcesLine(refState.xs, refState.tried)}`, tricks }, { chars: res.text.length, model: res.model, final: true });
+      onUpdate("reason", { explanation: explanation + note2 + `\n\n${sourcesLine(refState.xs, refState.tried, refState.report)}`, tricks }, { chars: res.text.length, model: res.model, final: true });
       onDone("reason", { ms: since(), chars: res.text.length, model: res.model, requests, level: res.level, tier, language: res.lang, issues: pc.issues.map((i) => i.code), firstIssues, escalated, stages: { solve: secs(res.ttfaMs || 0), total: secs(since()) } });
     })().catch((err) => { if (isAbort(err) || sig.aborted) return; fail(err); });
   }

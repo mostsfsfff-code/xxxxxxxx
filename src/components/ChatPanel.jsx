@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import Icon from "./Icon.jsx";
+import { referenceFor } from "../lib/medknowledge.js";
 import { RichText } from "./rich.jsx";
 import ExamCard from "./ExamCard.jsx";
 import FontSizer, { ScaledBox } from "./FontSizer.jsx";
@@ -149,6 +150,13 @@ export default function ChatPanel({
   const win = variant === "window";
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
+  /* v5.16: the lookup starts while the student is still typing, so by the time they press send the answers are cached (only the English terms leave the device) */
+  useEffect(() => {
+    const t = input.trim();
+    if (t.length < 25 || !/[A-Za-z]{5}/.test(t)) return undefined;
+    const id = setTimeout(() => { referenceFor(t.slice(0, 1500), { short: true }).catch(() => {}); }, 700);
+    return () => clearTimeout(id);
+  }, [input]);
   const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState(false);
   const [files, setFiles] = useState([]);        // pending attachments for the next message

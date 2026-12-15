@@ -284,7 +284,7 @@ async function askChatInner(refOut, { apiKey, history, ctx, chipIds = [], attach
 export async function askChat(args) {
   const refOut = { xs: [] }, r = await askChatInner(refOut, args);
   /* a separate field (the saved answer and the painted text stay exactly the answer); a saved answer made no lookup, so it shows none */
-  return r && typeof r.text === "string" ? { ...r, refLine: r.cached ? "" : sourcesLine(refOut.xs, refOut.xs.tried || 0) } : r;
+  return r && typeof r.text === "string" ? { ...r, refLine: r.cached ? "" : sourcesLine(refOut.xs, refOut.xs.tried || 0, refOut.xs.report) } : r;
 }
 
 export function imagePrompt(ctx, request) {

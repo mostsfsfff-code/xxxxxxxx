@@ -4,7 +4,7 @@
 
 import { CHIPS } from "./config.js";
 import { getModelLists, runTask } from "./gemini.js";
-import { referenceFor, referenceText, RAG_NOTE, DRUG_NOTE } from "./medknowledge.js";
+import { referenceFor, referenceText, RAG_NOTE, DRUG_NOTE, sourcesLine } from "./medknowledge.js";
 import { weakFirst } from "./router.js";
 import { sourceParts, sourceNote } from "./docs.js";
 import { ARABIC_RULE } from "./text.js";
@@ -167,7 +167,7 @@ ${libBlock}${ARABIC_RULE}${search ? SEARCH_RULE : ""}${LEVEL_NOTE[level] || ""}`
    a management plan, a dose or a final calculated value for this case. It may still explain concepts, formulas and how to re-check the inputs. */
 export const CLINICAL_WITHHELD_NOTE = `(NOT SHOWN: the application's independent verification WITHHELD the clinical answer for this case because a calculation or safety check failed. Do NOT state or imply a diagnosis, a treatment/management plan, a drug dose or a final calculated value for this patient. You may explain general concepts, how a formula works and how the student can re-check the case inputs against the original source, and you must say plainly that the case answer is unverified.)`;
 
-export async function askChat({ apiKey, history, ctx, chipIds = [], attach = [], library, signal, onText, onCodes, onStage, level = DEFAULT_LEVEL }) {
+async function askChatInner(refOut, { apiKey, history, ctx, chipIds = [], attach = [], library, signal, onText, onCodes, onStage, level = DEFAULT_LEVEL }) {
   const lists = getModelLists(apiKey);
   const turns = history
     .filter((m) => m.text && !m.err)
@@ -177,7 +177,9 @@ export async function askChat({ apiKey, history, ctx, chipIds = [], attach = [],
   const userTurns = history.filter((m) => m.role === "user" && m.text);
   const lastText = (userTurns[userTurns.length - 1] || {}).text || "";
   /* v5.14 · a free question: official extracts first (≤ 2 s) so the answer rests on them */
-  const ragParts = await referenceFor(lastText.slice(0, 1500), { short: true, deadlineMs: 2000 }).then((xs) => (xs.length ? [{ text: `${RAG_NOTE}\n${referenceText(xs)}` }] : [])).catch(() => []);
+  /* only when a request is really about to be made: a saved answer costs no network at all */
+  let ragOnce = null;
+  const ragGet = () => ragOnce || (ragOnce = referenceFor(lastText.slice(0, 1500), { short: true, deadlineMs: 2000 }).catch(() => []).then((xs) => { refOut.xs = xs; return xs.length ? [{ text: `${RAG_NOTE}\n${referenceText(xs)}` }] : []; }));
 
   /* what the student is asking about right now → which saved items to show the model in full */
   let lib = null;
@@ -226,7 +228,7 @@ export async function askChat({ apiKey, history, ctx, chipIds = [], attach = [],
     const srch = o && o.search !== undefined ? o.search : searchOn;      // the tiny outline request never searches
     const call = async (useFiles) => runTask({
       apiKey, models: p.models || models, task, system: sys,
-      parts: [...(useFiles ? await cache.swap(media, signal) : media), { text: DRUG_NOTE }, ...ragParts, { text: usr }],
+      parts: [...(useFiles ? await cache.swap(media, signal) : media), { text: DRUG_NOTE }, ...(await ragGet()), { text: usr }],
       spec, maxOut, firstMs: p.firstMs, idleMs: p.idleMs, signal, onText: cb, search: srch,
       /* v3.34: the same prompt minus the "search first" rule, used when the engine has to send the request without the search tool (gemini.js) */
       ...(srch ? { noSearchSystem: String(sys).split(SEARCH_RULE).join("") } : {}),
@@ -279,6 +281,12 @@ export async function askChat({ apiKey, history, ctx, chipIds = [], attach = [],
 
 
 /* the prompt for the image model: the lesson is the context, the student's sentence is the request */
+export async function askChat(args) {
+  const refOut = { xs: [] }, r = await askChatInner(refOut, args);
+  /* a separate field (the saved answer and the painted text stay exactly the answer); a saved answer made no lookup, so it shows none */
+  return r && typeof r.text === "string" ? { ...r, refLine: r.cached ? "" : sourcesLine(refOut.xs, refOut.xs.tried || 0) } : r;
+}
+
 export function imagePrompt(ctx, request) {
   return `Create the image the student asks for. It is study material for an Arabic-speaking nursing student preparing for the NCLEX-RN.
 Style (unless the student asks for another one): a clean, accurate, well-labelled educational illustration or diagram, flat colours, high contrast, light background, uncluttered. Any text inside the image must be short, spelled correctly, large and legible, in English (Arabic labels only if the student asks for them). Medical accuracy comes first: never invent anatomy, values or drugs.

@@ -16,7 +16,7 @@ test("a drug goes to OpenFDA, anything else to MedlinePlus, Europe PMC and Wikip
     return J({ type: "standard", extract: "Residual volume is air left in the lungs.", content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/RV" } } }); };
   const d = await routeOne("warfarin", f); assert.equal(d.length, 1); assert.match(d[0].source, /OpenFDA/);
   const o = await routeOne("residual volume", f); assert.deepEqual(o.map((x) => x.source.split(" ")[0]).sort(), ["MedlinePlus", "Wikipedia"]); assert.match(o[0].text + o[1].text, /Lungs hold air/);
-  clearReferenceCache(); assert.deepEqual(await referenceFor("anything anything anything", { fetchImpl: async () => { throw new Error("offline"); } }), []);
+  clearReferenceCache(); assert.equal((await referenceFor("anything anything anything", { fetchImpl: async () => { throw new Error("offline"); } })).length, 0);
 });
 test("number guard: lecture numbers and sums pass; an invented one is flagged, never deleted", () => {
   const src = "500 ml tidal. 3000 ml reserve. 1000 ml. 1200 ml. TLC 5700. rate 12 per minute";
@@ -33,4 +33,22 @@ test("short questions give entities; a brand name followed by its generic gives 
   const slow = async (u) => { if (/rxcui/.test(u)) return J({ idGroup: {} }); await new Promise((r) => setTimeout(r, 3000)); return J({}); };
   const t0 = Date.now(); const r = await referenceFor("warfarin", { fetchImpl: slow, short: true, deadlineMs: 300 });
   assert.ok(Date.now() - t0 < 1500 && Array.isArray(r));
+});
+
+test("v5.15: a generic in parentheses is looked up first; only Wikimedia gets a custom header; the line under the answer names who answered", async () => {
+  const { sourcesLine } = await import("../src/lib/medknowledge.js");
+  clearReferenceCache();
+  const seen = [];
+  const f = async (u, o) => { seen.push([u, o && o.headers]); if (/rxcui/.test(u)) return J({ idGroup: { rxnormId: /bisoprolol/.test(u) ? ["19484"] : undefined } });
+    if (/api.fda/.test(u)) return J({ results: [{ indications_and_usage: ["Hypertension."] }] }); return J({}); };
+  const xs = await referenceFor("What is the dosage of Concor (bisoprolol) for hypertension?", { fetchImpl: f, short: true });
+  assert.ok(seen.some(([u]) => /rxcui.*bisoprolol/.test(u)) && seen.some(([u]) => /api\.fda\.gov.*bisoprolol/.test(u)));
+  assert.ok(seen.filter(([u]) => !/wikipedia/.test(u)).every(([, h]) => !h));
+  assert.equal(sourcesLine(xs, xs.tried), "🔎 تم التحقق من: OpenFDA");
+  assert.match(sourcesLine([], 3), /لا يوجد \(لم يرد/); assert.match(sourcesLine([], 0), /لا يوجد \(مفيش/);
+});
+
+test("the chat answer keeps its exact text; the sources line is a separate field", async () => {
+  const fs = await import("node:fs"); const c = fs.readFileSync(new URL("../src/lib/chat.js", import.meta.url), "utf8");
+  assert.match(c, /refLine: r\.cached \? ""/); assert.doesNotMatch(c, /text: `\$\{r\.text\}/);
 });

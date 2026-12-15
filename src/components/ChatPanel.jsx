@@ -379,7 +379,7 @@ export default function ChatPanel({
           onText: show,
         });
         show(out.text, true);
-        patch(ai.id, (m) => ({ ...m, sources: out.sources || null, searched: !!out.searchOn, cached: !!out.cached }));
+        patch(ai.id, (m) => ({ ...m, sources: out.sources || null, refLine: out.refLine || "", searched: !!out.searchOn, cached: !!out.cached }));
         if (photoRef.current && out.text) runPhotos(ai.id, q, splitCites(out.text).text);
       }
     } catch (err) {
@@ -681,6 +681,7 @@ export default function ChatPanel({
                 {m.text && <Rich text={m.text} />}
                 {m.role === "ai" && m.photos && <PhotoStrip photos={m.photos} />}
                 {m.role === "ai" && m.text && <Sources sources={m.sources} searched={m.searched} text={m.text} busy={busy && mi === messages.length - 1} />}
+                {m.role === "ai" && m.text && m.refLine && !(busy && mi === messages.length - 1) && <div dir="rtl" style={{ fontSize: 11.5, opacity: .75, margin: "4px 0 0" }}>{m.refLine}</div>}
                 {m.role === "ai" && m.text && m.cached && !(busy && mi === messages.length - 1) && <div className="src-box src-none">⚡ دي إجابة محفوظة لنفس السؤال (من غير استهلاك توكنز). لو عايز إجابة جديدة اكتب السؤال بصيغة تانية.</div>}
                 {/* a big answer shows each section as soon as it is ready; the waiting card stays under it until the last one is done */}
                 {m.text && busy && mi === messages.length - 1 && stage && stage.kind === "write" && stage.done < stage.n && (

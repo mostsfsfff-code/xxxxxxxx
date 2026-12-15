@@ -50,3 +50,6 @@ The second reader (same request, same 4.5 s cap) now receives the lecture transc
 
 ## v5.14
 Free questions (chat) and requests with no lecture: official extracts are fetched first (up to 2 s, whatever has arrived is used) and the answer is asked to rest on them and name the source. Drug brand → generic-in-parentheses rule goes as a small side note (all analysis modes and chat), because the study prompts are at their token ceiling. Lecture mode: generics found in the sheet are looked up before the second reader (up to 1.5 s, only when there are any). Entities need Latin letters: an Arabic-only drug name is not looked up. Real endpoints (CORS) still NOT verified from here.
+
+## v5.15
+1) MedlinePlus: no custom header (the Api-User-Agent header forced a CORS preflight it does not answer); after one network error it is skipped for the session. 2) A generic name in parentheses goes to RxNorm/OpenFDA FIRST (Concor (bisoprolol) → bisoprolol). 3) A line under the answer names the databases that really answered (chat: separate field under the message; lessons and one-call answers: last line). The chat reference fetch moved after the saved-answer check (a saved answer makes no network request). Whether wsearch.nlm.nih.gov allows a header-less browser request is NOT verified from here.

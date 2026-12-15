@@ -5,7 +5,9 @@ const T = 2000, CAP = 700;
 const cache = new Map();
 const PLAIN = new Set("this that these those with from into they them their there then than what when where which while have will would can could should must also only very more most some such each other another between about after before over under because here your dont yes okay right left part parts side body called means like just normal maximum minimum".split(" "));
 const clip = (s, n = CAP) => String(s || "").replace(/&lt;|&gt;|&amp;|&quot;|&#39;/g, (m) => ({ "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&#39;": "'" }[m])).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
-const get = async (url, kind, f) => { const r = await (f || fetch)(url, { signal: AbortSignal.timeout(T), headers: { Accept: kind === "xml" ? "application/xml" : "application/json", "Api-User-Agent": "ClinixStudy/1.0" } }); if (!r.ok) throw new Error(r.status); return kind === "xml" ? r.text() : r.json(); };
+/* v5.15 · NO custom header except for Wikimedia: a header outside the browser's safe list forces a CORS preflight, and wsearch.nlm.nih.gov does not answer it */
+let medlineDown = false;
+const get = async (url, kind, f, headers) => { const r = await (f || fetch)(url, headers ? { signal: AbortSignal.timeout(T), headers } : { signal: AbortSignal.timeout(T) }); if (!r.ok) throw new Error(r.status); return kind === "xml" ? r.text() : r.json(); };
 
 /* English entities from the LECTURE text: the 4 most repeated two-word terms, else repeated single words */
 export function entities(text, max = 4, short = false) {
@@ -21,9 +23,9 @@ export function entities(text, max = 4, short = false) {
 const SRC = {
   rxnorm: (t, f) => get(`https://rxnav.nlm.nih.gov/REST/rxcui.json?name=${encodeURIComponent(t)}&search=2`, "json", f).then((j) => ((j.idGroup && j.idGroup.rxnormId) || [])[0] || null),
   openfda: (t, f) => get(`https://api.fda.gov/drug/label.json?search=openfda.generic_name:"${encodeURIComponent(t)}"&limit=1`, "json", f).then((j) => { const r = (j.results || [])[0]; if (!r) return null; const p = (k) => (r[k] ? `${k.replace(/_/g, " ")}: ${clip(r[k][0], 220)}` : ""); return { source: "OpenFDA drug label (US)", term: t, text: clip(["indications_and_usage", "dosage_and_administration", "contraindications", "mechanism_of_action"].map(p).filter(Boolean).join(" | "), 900), url: "https://api.fda.gov/drug/label.json" }; }),
-  medline: (t, f) => get(`https://wsearch.nlm.nih.gov/ws/query?db=healthTopics&term=${encodeURIComponent(t)}&retmax=1&tool=ClinixStudy`, "xml", f).then((x) => { const m = /<content name="FullSummary">([\s\S]*?)<\/content>/.exec(x); if (!m) return null; const u = /<document[^>]*url="([^"]+)"/.exec(x); return { source: "MedlinePlus (NLM)", term: t, text: clip(m[1]), url: u ? u[1] : "https://medlineplus.gov" }; }),
+  medline: (t, f) => (medlineDown ? Promise.resolve(null) : get(`https://wsearch.nlm.nih.gov/ws/query?db=healthTopics&term=${encodeURIComponent(t)}&retmax=1&tool=ClinixStudy`, "xml", f).catch((e) => { if (e instanceof TypeError) medlineDown = true; throw e; })).then((x) => (x === null ? null : x)).then((x) => { if (x === null) return null; return x; }).then((x) => { if (!x) return null; const m = /<content name="FullSummary">([\s\S]*?)<\/content>/.exec(x); if (!m) return null; const u = /<document[^>]*url="([^"]+)"/.exec(x); return { source: "MedlinePlus (NLM)", term: t, text: clip(m[1]), url: u ? u[1] : "https://medlineplus.gov" }; }),
   epmc: (t, f) => get(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(`"${t}" AND (SRC:MED OR SRC:PMC)`)}&resultType=core&format=json&pageSize=1`, "json", f).then((j) => { const r = ((j.resultList || {}).result || [])[0]; return r && r.abstractText ? { source: "Europe PMC", term: t, text: clip(`${r.title}. ${r.abstractText}`), url: `https://europepmc.org/article/${r.source}/${r.id}` } : null; }),
-  wiki: (t, f) => get(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(t.replace(/ /g, "_"))}`, "json", f).then((j) => (j && j.extract && j.type === "standard" ? { source: "Wikipedia (CC BY-SA)", term: t, text: clip(j.extract), url: (j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page) || "" } : null)),
+  wiki: (t, f) => get(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(t.replace(/ /g, "_"))}`, "json", f, { "Api-User-Agent": "ClinixStudy/1.0" }).then((j) => (j && j.extract && j.type === "standard" ? { source: "Wikipedia (CC BY-SA)", term: t, text: clip(j.extract), url: (j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page) || "" } : null)),
 };
 
 /* a drug name (RxNorm knows it) → the official US label; anything else → MedlinePlus + Europe PMC + Wikipedia */
@@ -41,10 +43,16 @@ export function genericsFrom(text) {
 }
 /* deadlineMs: whatever has arrived by then is used; the rest is ignored (the student never waits longer) */
 export async function referenceFor(text, { fetchImpl, max = 4, short = false, generics = false, deadlineMs = 0 } = {}) {
-  const terms = generics ? genericsFrom(text).slice(0, max) : entities(text, max, short), got = [];
+  /* a generic name in parentheses (Concor (bisoprolol)) always goes first: a US brand-name lookup cannot find a local brand, the generic can */
+  const terms = generics ? genericsFrom(text).slice(0, max) : [...new Set([...genericsFrom(text), ...entities(text, max, short)])].slice(0, max + 2), got = [];
   const jobs = terms.map((t) => { if (!cache.has(t)) cache.set(t, routeOne(t, fetchImpl).catch(() => [])); return cache.get(t).then((r) => { got.push(...r); }); });
   await (deadlineMs ? Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, deadlineMs))]) : Promise.all(jobs));
-  return got.slice();
+  const r = got.slice(); r.tried = terms.length; return r;
+}
+/* the line under the answer: which databases really answered this time */
+export function sourcesLine(xs, tried = 0) {
+  const names = [...new Set((xs || []).map((x) => (/OpenFDA/.test(x.source) ? "OpenFDA" : /MedlinePlus/.test(x.source) ? "MedlinePlus" : /Europe/.test(x.source) ? "Europe PMC" : "Wikipedia")))];
+  return names.length ? `🔎 تم التحقق من: ${names.join("، ")}` : `🔎 مصادر خارجية: لا يوجد (${tried ? "لم يرد أي مصدر في هذا الطلب" : "مفيش مصطلح إنجليزي نبحث عنه"})`;
 }
 export const DRUG_NOTE = "DRUG NAMES: a drug brand name (local or Arabic, e.g. Concor, كونكور) is followed once by its generic name in English letters in parentheses: Concor (bisoprolol).";
 export const RAG_NOTE = "REFERENCE EXTRACTS from official sources (OpenFDA label, MedlinePlus, Europe PMC, Wikipedia) follow. Use them for the facts they support and put the source name in brackets after that sentence, e.g. [MedlinePlus]. Never state a dose or fact they contradict. If they do not cover the question, answer normally and do not mention them.";
